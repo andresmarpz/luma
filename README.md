@@ -5,10 +5,16 @@ A Rune Kit desktop app with a Swift camera engine for the Insta360 Link 2C. It r
 ## First use
 
 - Quit Link Controller so both apps won't write to the same camera. Open Luma, click **Start camera**, then allow camera access. Closing the window leaves the camera running. Stop it from the menu bar or quit Luma.
-- Select **Source**. **Automatic** starts from the Link's existing settings. It adjusts ISO in manual exposure mode or exposure bias in auto exposure mode only when your face stays too bright or dark. The grade follows faster changes on each frame. Manual exposure settings disable camera automation. **Restore previous exposure** recalls the settings from before the first automatic change in this session.
-- In **Manual**, choose shutter based on the room lighting and lower ISO until skin detail returns. Try 1/60 s under 60 Hz lighting or 1/100 s under 50 Hz lighting. Hardware changes may persist on the camera.
+- Select **Source**. **Automatic** starts at 50 Hz, 1/50 s and ISO 250. It adjusts ISO when your face stays too bright or dark. The grade follows faster changes on each frame. Manual exposure settings disable camera automation. **Restore previous exposure** recalls the settings from before the first automatic change in this session.
+- In **Manual**, choose shutter based on the room lighting and lower ISO until skin detail returns. Try 1/60 s under 60 Hz lighting or 1/50 s under 50 Hz lighting. Hardware changes may persist on the camera.
 - The default **Rich** grade is under Controls → Grade. Choose **Compare** to see the difference. The grade is saved locally. Monitor mode never changes the output.
 - The Preview photo button lets you preview an image without starting video. It crops to 16:9. Photo preview stops camera publishing.
+
+## Live tuning
+
+Edit `~/Library/Application Support/Luma/settings.json` and save. Luma watches for changes, including atomic file replacement. Invalid values leave the last valid profile active. Grade and Automatic changes in the app also update this file. In Automatic, changing `mainsHz`, `shutter` (denominator) or `initialISO` reapplies the hardware profile on the next available frame. Changing only the grade leaves the current ISO alone.
+
+The footer measures the incoming frame dimensions and cadence after startup and flags input below 4K. Luma uses Lanczos downsampling to produce 1920 × 1080 SDR before grading. The render counter measures completed frames. Zoom can reduce resolution independently; check the sending resolution in Zoom's video statistics.
 
 ## Meetings
 

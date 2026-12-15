@@ -1,16 +1,16 @@
 mod inspector;
 
-use rune::native_surface::macos::PixelBuffer;
+use rune::native_surface::{ByteFrame, Format};
 use rune::{App, AppSpec, Color, Cx, El, NativeSurface, SurfaceFit, Tx, Waker, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, WindowTitlebar};
 use serde_json::Value;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, CString, c_char};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 unsafe extern "C" {
     fn luma_menu(receive: extern "C" fn(i32));
-    fn luma_setup(receive: extern "C" fn(*mut c_void, *mut c_void, u64));
+    fn luma_setup(receive: extern "C" fn(usize, *const u8, usize, u64));
     fn luma_command(key: *const c_char, value: f64);
     fn luma_state() -> *mut c_char;
     fn luma_free(raw: *mut c_char);
@@ -28,19 +28,34 @@ extern "C" fn menu(action: i32) {
     }
 }
 
-extern "C" fn receive(a: *mut c_void, b: *mut c_void, id: u64) {
-    if let Some(surfaces) = SURFACES.get() {
-        for (surface, ptr) in surfaces.iter().zip([a, b]) {
-            if ptr.is_null() {
-                surface.clear();
-                continue;
-            }
-            // Swift keeps both completed, immutable CoreVideo buffers alive through this callback.
-            if let Ok(buffer) = unsafe { PixelBuffer::from_raw(ptr) } {
-                let _ = surface.push(buffer, id);
-            }
-        }
+extern "C" fn receive(index: usize, ptr: *const u8, stride: usize, id: u64) {
+    let Some(surface) = SURFACES.get().and_then(|s| s.get(index)) else {
+        return;
+    };
+    if ptr.is_null() {
+        surface.clear();
+        return;
     }
+    // Rune may hold a hidden window's frames indefinitely. Give it owned preview bytes.
+    const ROW: usize = 1920 * 4;
+    if stride < ROW {
+        return;
+    }
+    let mut pixels = Vec::with_capacity(ROW * 1080);
+    for y in 0..1080 {
+        // Swift locks the 1080p BGRA buffer for this call, including any row padding.
+        pixels.extend_from_slice(unsafe { std::slice::from_raw_parts(ptr.add(y * stride), ROW) });
+    }
+    let _ = surface.push_bytes(
+        ByteFrame {
+            width: 1920,
+            height: 1080,
+            format: Format::Bgra,
+            color: Default::default(),
+            planes: [pixels, Vec::new()],
+        },
+        id,
+    );
 }
 
 fn snapshot() -> Value {
@@ -283,7 +298,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(metric("Near clip", format!("{:.1}%", v("clipping") * 100.)))
         .child(metric("Auto EV", format!("{:+.2}", v("ev"))))
         .child(metric(
-            "Output",
+            "1080p render",
             if live {
                 format!("{:.1} fps", v("fps"))
             } else {
@@ -315,9 +330,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(screen)
         .child(stats)
         .child(
-            text(d["status"].as_str().unwrap_or("").to_owned())
-                .font(k.ty.ui)
-                .color(muted),
+            text(
+                if live && frame && d["status"].as_str().unwrap_or("").contains("ready:") {
+                    d["capture"].as_str().unwrap_or("").to_owned()
+                } else {
+                    d["status"].as_str().unwrap_or("").to_owned()
+                },
+            )
+            .font(k.ty.ui)
+            .color(muted),
         );
     let mut main = row().w_full().grow(1.).min_h(0.).child(monitor);
     if s.expanded {

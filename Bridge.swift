@@ -10,7 +10,7 @@ private var preview: NSWindow?
 private var receive: FrameCallback?
 private var sequence: UInt64 = 0
 public typealias FrameCallback =
-    @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UInt64) -> Void
+    @convention(c) (Int, UnsafeRawPointer?, Int, UInt64) -> Void
 
 @_cdecl("luma_setup")
 public func setup(_ callback: @escaping FrameCallback) {
@@ -36,9 +36,14 @@ public func setup(_ callback: @escaping FrameCallback) {
 
 func present(_ a: CVPixelBuffer?, _ b: CVPixelBuffer?) {
     sequence &+= 1
-    receive?(
-        a.map { Unmanaged.passUnretained($0).toOpaque() },
-        b.map { Unmanaged.passUnretained($0).toOpaque() }, sequence)
+    for (index, pixel) in [a,b].enumerated() {
+        guard let pixel else { receive?(index, nil, 0, sequence); continue }
+        guard CVPixelBufferGetWidth(pixel) == 1920, CVPixelBufferGetHeight(pixel) == 1080,
+            CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA,
+            CVPixelBufferLockBaseAddress(pixel, .readOnly) == kCVReturnSuccess else { continue }
+        defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
+        receive?(index, CVPixelBufferGetBaseAddress(pixel), CVPixelBufferGetBytesPerRow(pixel), sequence)
+    }
     if let window = preview, window.isVisible {
         window.contentView?.layer?.contents = b.flatMap(previewImage)
     }
@@ -73,7 +78,7 @@ private func cleanOutput() {
 public func snapshot() -> UnsafeMutablePointer<CChar>? {
     let r = studio.readout
     let values: [String: Any] = [
-        "automatic": studio.automatic, "live": studio.live, "status": studio.status, "publish": studio.publish,
+        "capture": studio.captureSummary, "automatic": studio.automatic, "live": studio.live, "status": studio.status, "publish": studio.publish,
         "hardware": studio.hardware, "adjusting": studio.adjusting, "deviceStatus": studio.deviceStatus,
         "savedExposure": studio.savedExposure != nil, "streamStatus": studio.streamStatus,
         "hot": studio.histogram.hot, "bins": studio.histogram.bins,
@@ -120,7 +125,7 @@ public func command(_ raw: UnsafePointer<CChar>, _ value: Double) {
             }
             if ["restore", "iso", "shutter", "ev", "mode"].contains(control) { studio.automatic = false }
             if control == "daylight" {
-                studio.automatic = true
+                studio.automatic = false
                 studio.refresh("daylight")
                 return
             }

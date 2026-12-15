@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 final class Engine {
     let capture = Capture()
     private let queue = DispatchQueue(label: "Luma.render", qos: .userInteractive)
-    private let gate = DispatchSemaphore(value: 1)
+    private let gate = DispatchSemaphore(value: 2)
     private var renderer: Renderer?
     private var meter = Meter()
     private let publisher = Publisher()
@@ -109,8 +109,9 @@ final class Engine {
                     failedFrames = 0
                     message?(generation, captureStatus)
                 }
-                if rendered == 1 || time - lastSummary >= 60 {
-                    Diagnostics.write("render input=\(Int(image.extent.width))x\(Int(image.extent.height)) output=1920x1080 frames=\(rendered) fps=\(Int(fps.rounded())) publishing=\(broadcast)")
+                if rendered == 1 || (rendered == 60 && active) || time - lastSummary >= 30 {
+                    if active { Diagnostics.write(capture.summary) }
+                    Diagnostics.write("render input=\(Int(image.extent.width))x\(Int(image.extent.height)) output=\(CVPixelBufferGetWidth(dst))x\(CVPixelBufferGetHeight(dst)) frames=\(rendered) fps=\(Int(fps.rounded())) publishing=\(broadcast)")
                     lastSummary = time
                 }
                 output?(generation, src, dst, reading, fps)
@@ -130,6 +131,7 @@ final class Engine {
 
 final class Studio {
     private let engine = Engine()
+    var captureSummary: String { engine.capture.summary }
     private let usb = DispatchQueue(label: "Luma.USB")
     private let camera = Hardware()
     private var generation = 0
@@ -155,16 +157,53 @@ final class Studio {
             engine.update(grade, publish: publish)
         }
     }
+    private var settings: TuningFile?
+    private var loading = false
+    private var needsProfile = false
+
+    private func persist() {
+        guard !loading, let settings else { return }
+        var next = settings.current
+        next.grade = grade
+        next.automatic = automatic
+        if next != settings.current { settings.save(next) }
+    }
+
     var grade: Grade {
         didSet {
             engine.update(grade, publish: publish)
-            UserDefaults.standard.set(try? JSONEncoder().encode(grade), forKey: "grade")
+            persist()
         }
     }
     init() {
         grade =
             (try? JSONDecoder().decode(Grade.self, from: UserDefaults.standard.data(forKey: "grade") ?? Data()))
             ?? Grade()
+        if CommandLine.arguments.contains("--snap") {
+            if let data = try? Data(contentsOf: TuningFile.location),
+                let profile = try? JSONDecoder().decode(Tuning.self, from: data), profile.valid {
+                grade = profile.grade
+                automatic = profile.automatic
+            }
+        } else {
+            let file = TuningFile(Tuning(automatic: automatic, grade: grade))
+            settings = file
+            grade = file.current.grade
+            automatic = file.current.automatic
+            file.changed = { [weak self] old, next in
+                guard let self else { return }
+                self.loading = true
+                defer { self.loading = false }
+                if old.grade != next.grade { self.grade = next.grade }
+                if old.automatic != next.automatic {
+                    self.automatic = next.automatic
+                    self.needsProfile = next.automatic
+                }
+                if old.shutter != next.shutter || old.initialISO != next.initialISO || old.mainsHz != next.mainsHz {
+                    self.needsProfile = true
+                }
+            }
+        }
         engine.update(grade, publish: false)
         engine.scope = { [weak self] id, h in
             DispatchQueue.main.async { if self?.generation == id { self?.histogram = h } }
@@ -176,7 +215,7 @@ final class Studio {
             DispatchQueue.main.async {
                 defer { previewSlot.signal() }
                 guard let self, self.generation == id else { return }
-                present(a, b)
+                autoreleasepool { present(a, b) }
                 self.source = a
                 self.result = b
                 if self.live && self.sendOnFirstFrame {
@@ -192,8 +231,10 @@ final class Studio {
             DispatchQueue.main.async {
                 guard let self, self.generation == id else { return }
                 self.status = text
+                if text.hasPrefix("Render:") { self.fps = 0 }
                 if text.contains("disconnected") || text.contains("capture error") {
                     self.started = false
+                    self.needsProfile = true
                     self.sendOnFirstFrame = false
                     self.result = nil
                     present(nil, nil)
@@ -217,6 +258,7 @@ final class Studio {
     }
 
     func select(live: Bool, image: CIImage? = nil, send: Bool = false) {
+        needsProfile = live
         sendOnFirstFrame = live && send
         started = false
         generation += 1
@@ -255,7 +297,8 @@ final class Studio {
     private var pendingSince = 0.0
     var automatic = !UserDefaults.standard.bool(forKey: "manualCamera") {
         didSet {
-            UserDefaults.standard.set(!automatic, forKey: "manualCamera")
+            persist()
+            if automatic && !loading { needsProfile = true }
             started = false
         }
     }
@@ -263,6 +306,12 @@ final class Studio {
     private func protectHighlights(_ reading: Reading) {
         guard automatic, live, !adjusting else { return }
         let now = ProcessInfo.processInfo.systemUptime
+        if needsProfile, settings != nil {
+            needsProfile = false
+            started = false
+            refresh("profile")
+            return
+        }
         if !started {
             started = true
             lastTrim = now
@@ -305,11 +354,16 @@ final class Studio {
 
     func refresh(_ key: String? = nil, _ value: Int = 0) {
         if key != nil { writes += 1 }
+        let profile = settings?.current
         let previous = savedExposure
         usb.async {
             do {
                 if let key { Diagnostics.write("USB set \(key)=\(value)") }
-                if key == "daylight" {
+                if key == "profile", let profile {
+                    let before = try self.camera.read()
+                    if previous == nil { DispatchQueue.main.async { self.savedExposure = before } }
+                    try profile.apply(to: self.camera)
+                } else if key == "daylight" {
                     let snapshot = try self.camera.read()
                     if previous == nil {
                         DispatchQueue.main.async { self.savedExposure = snapshot }
@@ -319,6 +373,7 @@ final class Studio {
                     if snapshot["autoWhiteBalance"] == 0 { try self.camera.set("autoWhiteBalance", 1) }
                     if snapshot["autoFocus"] == 0 { try self.camera.set("autoFocus", 1) }
                 } else if key == "restore", let previous, let mode = previous["mode"] {
+                    if let hz = previous["antiFlicker"] { try self.camera.set("antiFlicker", hz) }
                     try self.camera.set("mode", mode)
                     if mode == 2, let ev = previous["ev"] { try self.camera.set("ev", ev) }
                     if mode == 1 {

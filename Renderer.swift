@@ -87,7 +87,10 @@ final class Renderer {
     func prepare(_ image: CIImage) throws -> CVPixelBuffer {
         let pixel = try allocate("source")
         let scale = 1920 / image.extent.width
-        let scaled = image.transformed(by: .init(scaleX: scale, y: scale), highQualityDownsample: true)
+        let scaled = scale < 1
+            ? image.clampedToExtent().applyingFilter("CILanczosScaleTransform",
+                parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1])
+            : image.transformed(by: .init(scaleX: scale, y: scale))
         context.render(scaled, to: pixel, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), colorSpace: space)
         return pixel
     }

@@ -20,6 +20,17 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var frameOutput: AVCaptureVideoDataOutput?
     private var acceptsFrames = false
     private var lastFrameTimestamp: Double?
+    private var measuredWidth = 0, measuredHeight = 0, intervals = 0
+    private var intervalStart = 0.0, measuredFPS = 0.0
+
+    var summary: String {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard lastFrameTimestamp != nil else { return "Waiting for video" }
+        let fps = measuredFPS > 0 ? String(format: "%.1f fps", measuredFPS) : "measuring fps"
+        let fallback = measuredWidth == 3840 && measuredHeight == 2160 ? "" : " (below 4K)"
+        return "Link 2C  ·  \(measuredWidth) × \(measuredHeight)\(fallback)  ·  \(fps)  →  1920 × 1080 SDR"
+    }
 
     // Accessed only on sessionQueue.
     private var desiredRunning = false
@@ -134,6 +145,23 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             stateLock.unlock()
             return
         }
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        if lastFrameTimestamp == nil || width != measuredWidth || height != measuredHeight {
+            measuredWidth = width
+            measuredHeight = height
+            intervalStart = timestamp
+            intervals = 0
+            measuredFPS = 0
+        } else {
+            intervals += 1
+            let elapsed = timestamp - intervalStart
+            if elapsed >= 1 {
+                measuredFPS = Double(intervals) / elapsed
+                intervals = 0
+                intervalStart = timestamp
+            }
+        }
         lastFrameTimestamp = timestamp
         let callback = _onFrame
         stateLock.unlock()
@@ -210,6 +238,9 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             return
         }
         session.addInput(input)
+        if choice.width == 3840, session.canSetSessionPreset(.hd4K3840x2160) {
+            session.sessionPreset = .hd4K3840x2160
+        }
 
         output.alwaysDiscardsLateVideoFrames = true
         output.videoSettings = [
@@ -257,8 +288,7 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         acceptsFrames = true
         stateLock.unlock()
 
-        let description = Self.actualFormatDescription(device: device, fallbackFPS: choice.fps)
-        emit("Insta360 Link 2C ready: \(description), output BGRA")
+        emit("Insta360 Link 2C ready: requesting \(choice.width)x\(choice.height) at 30 fps")
     }
 
     private func teardownInternal() {
@@ -327,7 +357,6 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let format: AVCaptureDevice.Format
         let width: Int32
         let height: Int32
-        let fps: Double
     }
 
     private static func selectFormat(for device: AVCaptureDevice) -> FormatChoice? {
@@ -343,8 +372,7 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             let candidate = FormatChoice(
                 format: format,
                 width: dimensions.width,
-                height: dimensions.height,
-                fps: preferredFPS
+                height: dimensions.height
             )
             if let current = best {
                 if isBetter(candidate, than: current) {
@@ -393,33 +421,6 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
         // The Link's discrete 30 fps interval differs from 1/30. Let the driver negotiate it.
         device.activeFormat = choice.format
-    }
-
-    private static func actualFormatDescription(device: AVCaptureDevice, fallbackFPS: Double) -> String {
-        let description = device.activeFormat.formatDescription
-        let dimensions = CMVideoFormatDescriptionGetDimensions(description)
-        let subtype = CMFormatDescriptionGetMediaSubType(description)
-        let frameDuration = device.activeVideoMinFrameDuration
-        let fps: Double
-        if frameDuration.isValid, frameDuration.seconds > 0, frameDuration.seconds.isFinite {
-            fps = 1.0 / frameDuration.seconds
-        } else {
-            fps = fallbackFPS
-        }
-        let fpsText = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), fps)
-        return "\(dimensions.width)x\(dimensions.height) @ \(fpsText) fps, format \(fourCC(subtype))"
-    }
-
-    private static func fourCC(_ code: FourCharCode) -> String {
-        let bytes: [UInt8] = [
-            UInt8((code >> 24) & 0xff),
-            UInt8((code >> 16) & 0xff),
-            UInt8((code >> 8) & 0xff),
-            UInt8(code & 0xff)
-        ]
-        let text = String(bytes: bytes, encoding: .macOSRoman) ?? "????"
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? "????" : trimmed
     }
 
     // MARK: - Notifications

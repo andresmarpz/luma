@@ -240,7 +240,8 @@ final class Hardware {
             if control.entity == 9 && !hasLinkExposure(runtime, device) {
                 throw HardwareError.unknownKey(key)
             }
-            var expected = control.encode(value)
+            // The Link 2C ignores 50 but accepts its native 49 code for 1/50 s.
+            var expected = control.encode(key == "shutter" && value == 50 ? 49 : value)
             if key == "hdr" {
                 // HDR shares a vendor word with unrelated camera features.
                 expected = try getCurrent(control, runtime: runtime, device: device)

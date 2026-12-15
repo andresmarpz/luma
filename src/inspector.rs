@@ -693,7 +693,7 @@ fn camera_tab(s: &crate::State, k: &Kit) -> Vec<El> {
         None,
         vec![note(
             k,
-            "Daylight enables camera auto exposure with a −0.6 EV bias. For manual, start at ISO 200–400 and 1/60 s in 60 Hz light. Check Source for cheek detail.",
+            "Daylight enables camera auto exposure with a −0.6 EV bias. Use 1/50 s in 50 Hz light or 1/60 s in 60 Hz light. Check Source for cheek detail.",
         )],
     ));
     items
