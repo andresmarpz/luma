@@ -4,7 +4,7 @@ A Rune Kit desktop app with a Swift camera engine for the Insta360 Link 2C. It r
 
 ## First use
 
-- Quit Link Controller so both apps won't write to the same camera. Open Luma and allow camera access. The camera starts automatically on launch. The menu bar and Controls show the running version and build. Closing the window leaves the camera running. Stop it from the menu bar or quit Luma.
+- Quit Link Controller so both apps won't write to the same camera. Open Luma and allow camera access. The camera starts and sends to the virtual camera automatically on launch. The menu bar and Controls show the running version and build. Closing the window leaves the camera running. Stop it from the menu bar or quit Luma.
 - Select **Source**. **Automatic** starts at 50 Hz, 1/50 s and ISO 250. It adjusts ISO when your face stays too bright or dark. The grade follows faster changes on each frame. Manual exposure settings disable camera automation. **Restore previous exposure** recalls the settings from before the first automatic change in this session.
 - In **Manual**, choose shutter based on the room lighting and lower ISO until skin detail returns. Try 1/60 s under 60 Hz lighting or 1/50 s under 50 Hz lighting. Hardware changes may persist on the camera.
 - The default **Rich** grade is under Controls → Grade. Choose **Compare** to see the difference. The grade is saved locally. Monitor mode never changes the output.

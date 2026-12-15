@@ -236,6 +236,7 @@ private final class Menu: NSObject, NSMenuDelegate {
 @_cdecl("luma_menu")
 public func installMenu(_ callback: @escaping @convention(c) (Int32) -> Void) {
     menu.install(callback)
-    studio.select(live: true)
+    // Sending only reaches apps that select OBS Virtual Camera.
+    studio.select(live: true, send: true)
 }
 func updateMenu() { menu.update() }
