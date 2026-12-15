@@ -6,13 +6,21 @@ import Foundation
 // Called only on the serial render queue.
 final class Publisher {
     static let nativeUID = "6EAD27E7-91D3-4A10-8DB1-6B835214AB88"
-    private static let deviceUID: String = {
+    static let deviceUID: String = {
         let path =
             Bundle.main.bundlePath
             + "/Contents/Library/SystemExtensions/com.andresmarpz.Luma.Camera.systemextension"
         return FileManager.default.fileExists(atPath: path)
             ? nativeUID : "7626645E-4425-469E-9D8B-97E0FA59AC75"
     }()
+    static let name = deviceUID == nativeUID ? "Luma Virtual Camera" : "OBS Virtual Camera"
+    static var installed: Bool {
+        let devices = readObjectIDs(
+            CMIOObjectID(kCMIOObjectSystemObject),
+            CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices)
+        )
+        return devices.contains { readString($0, CMIOObjectPropertySelector(kCMIODevicePropertyDeviceUID))?.uppercased() == deviceUID.uppercased() }
+    }
     private static let width = 1920
     private static let height = 1080
     private static let timescale: CMTimeScale = 600_000_000
@@ -39,7 +47,7 @@ final class Publisher {
             nextCheck = now + 2
             guard let match = findSinkStream() else {
                 detach()
-                status(Self.deviceUID == Self.nativeUID ? "Allow Luma Virtual Camera in Camera Extensions." : "OBS Virtual Camera unavailable. Complete setup above.")
+                status(Self.deviceUID == Self.nativeUID ? "Allow Luma Virtual Camera in Camera Extensions." : "Start OBS Virtual Camera. Retrying…")
                 return
             }
             if deviceID != match.device || streamID != match.stream || queue == nil {
@@ -135,21 +143,22 @@ final class Publisher {
     }
 
     private func findSinkStream() -> (device: CMIOObjectID, stream: CMIOObjectID)? {
-        let devices = readObjectIDs(
+        let devices = Self.readObjectIDs(
             CMIOObjectID(kCMIOObjectSystemObject),
             CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices)
         )
+        let uid = Self.deviceUID.uppercased()
         for device in devices {
-            let uid = readString(device, CMIOObjectPropertySelector(kCMIODevicePropertyDeviceUID))
-            guard uid?.uppercased() == Self.deviceUID else { continue }
-            let streams = readObjectIDs(device, CMIOObjectPropertySelector(kCMIODevicePropertyStreams))
+            let deviceUID = Self.readString(device, CMIOObjectPropertySelector(kCMIODevicePropertyDeviceUID))
+            guard deviceUID?.uppercased() == uid else { continue }
+            let streams = Self.readObjectIDs(device, CMIOObjectPropertySelector(kCMIODevicePropertyStreams))
             guard streams.count > 1 else { continue }
             return (device, streams[1])
         }
         return nil
     }
 
-    private func readObjectIDs(_ object: CMIOObjectID, _ selector: CMIOObjectPropertySelector) -> [CMIOObjectID] {
+    private static func readObjectIDs(_ object: CMIOObjectID, _ selector: CMIOObjectPropertySelector) -> [CMIOObjectID] {
         var address = CMIOObjectPropertyAddress(
             mSelector: selector,
             mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
@@ -170,7 +179,7 @@ final class Publisher {
         return Array(ids.prefix(min(ids.count, Int(used) / stride)))
     }
 
-    private func readString(_ object: CMIOObjectID, _ selector: CMIOObjectPropertySelector) -> String? {
+    private static func readString(_ object: CMIOObjectID, _ selector: CMIOObjectPropertySelector) -> String? {
         var address = CMIOObjectPropertyAddress(
             mSelector: selector,
             mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),

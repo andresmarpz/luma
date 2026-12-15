@@ -1,15 +1,50 @@
 import Foundation
 
 struct Tuning: Codable, Equatable {
-    var automatic = true
+    var automatic = false
     var mainsHz = 50
     var shutter = 50
     var initialISO = 250
+    var profile = Profile.daylight.rawValue
     var grade = Grade()
+    var startCamera = true
+    var paneOpen = true
+
+    enum CodingKeys: String, CodingKey {
+        case automatic, mainsHz, shutter, initialISO, profile, grade, startCamera, paneOpen
+    }
+
+    init(
+        automatic: Bool = false, mainsHz: Int = 50, shutter: Int = 50, initialISO: Int = 250,
+        profile: String = Profile.daylight.rawValue, grade: Grade = Grade(),
+        startCamera: Bool = true, paneOpen: Bool = true
+    ) {
+        self.automatic = automatic
+        self.mainsHz = mainsHz
+        self.shutter = shutter
+        self.initialISO = initialISO
+        self.profile = profile
+        self.grade = grade
+        self.startCamera = startCamera
+        self.paneOpen = paneOpen
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        automatic = try container.decodeIfPresent(Bool.self, forKey: .automatic) ?? false
+        mainsHz = try container.decodeIfPresent(Int.self, forKey: .mainsHz) ?? 50
+        shutter = try container.decodeIfPresent(Int.self, forKey: .shutter) ?? 50
+        initialISO = try container.decodeIfPresent(Int.self, forKey: .initialISO) ?? 250
+        profile = try container.decodeIfPresent(String.self, forKey: .profile) ?? Profile.daylight.rawValue
+        grade = try container.decodeIfPresent(Grade.self, forKey: .grade) ?? Grade()
+        startCamera = try container.decodeIfPresent(Bool.self, forKey: .startCamera) ?? true
+        paneOpen = try container.decodeIfPresent(Bool.self, forKey: .paneOpen) ?? true
+    }
 
     var valid: Bool {
-        [50, 60].contains(mainsHz) && [30, 50, 60, 100, 125, 250, 500, 1000, 2000].contains(shutter)
-            && [100,125,160,200,250,320,400,500,640,800,1000,1250,1600].contains(initialISO)
+        Profile(rawValue: profile) != nil
+            && [50, 60].contains(mainsHz) && [30, 50, 60, 100, 125, 250, 500, 1000, 2000].contains(shutter)
+            && [100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600].contains(initialISO)
             && abs(grade.exposure) <= 2 && abs(grade.warmth) <= 50 && abs(grade.tint) <= 50
             && abs(grade.contrast) <= 50 && (-100...50).contains(grade.highlights)
             && abs(grade.shadows) <= 50 && abs(grade.blacks) <= 20

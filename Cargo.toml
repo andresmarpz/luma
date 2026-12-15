@@ -7,19 +7,18 @@ publish = false
 [workspace]
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "eb9f11047bbe2b3927ad4b65ffcf7bfef4d3deb8", features = ["tooling"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "eb9f11047bbe2b3927ad4b65ffcf7bfef4d3deb8", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "076c3fe3e044c2a4158f6cdd00c7830019e5200d", features = ["tooling"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "076c3fe3e044c2a4158f6cdd00c7830019e5200d", default-features = false }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "076c3fe3e044c2a4158f6cdd00c7830019e5200d", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Cargo does not inherit [patch.crates-io] from a dependency: every Rune line must share one
 # URL and one rev. This list mirrors Rune's root Cargo.toml at the rev above.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "eb9f11047bbe2b3927ad4b65ffcf7bfef4d3deb8" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "eb9f11047bbe2b3927ad4b65ffcf7bfef4d3deb8" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "eb9f11047bbe2b3927ad4b65ffcf7bfef4d3deb8" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "eb9f11047bbe2b3927ad4b65ffcf7bfef4d3deb8" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "eb9f11047bbe2b3927ad4b65ffcf7bfef4d3deb8" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "eb9f11047bbe2b3927ad4b65ffcf7bfef4d3deb8" }
+wgpu = { git = "https://github.com/anomalyco/rune", rev = "076c3fe3e044c2a4158f6cdd00c7830019e5200d" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "076c3fe3e044c2a4158f6cdd00c7830019e5200d" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "076c3fe3e044c2a4158f6cdd00c7830019e5200d" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "076c3fe3e044c2a4158f6cdd00c7830019e5200d" }
 
 [profile.release]
 opt-level = 2

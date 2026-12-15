@@ -1,43 +1,41 @@
 # Luma
 
-A Rune Kit desktop app with a Swift camera engine for the Insta360 Link 2C. It requests 4K at 30 fps, converts the camera's processed video to 1080p SDR and applies a Metal grade. Nothing is uploaded or recorded.
+A Rune Kit desktop app with a Swift camera engine for the Insta360 Link 2C. It renders the camera to 1920 × 1080, applies a light Metal color grade with optional background blur and natural skin, and sends it to the OBS Virtual Camera (or Luma Virtual Camera in signed builds).
 
 ## First use
 
-- Quit Link Controller so both apps won't write to the same camera. Open Luma and allow camera access. The camera starts and sends to the virtual camera automatically on launch. The menu bar and Controls show the running version and build. Closing the window leaves the camera running. Stop it from the menu bar or quit Luma.
-- Select **Source**. **Automatic** starts at 50 Hz, 1/50 s and ISO 250. It adjusts ISO when your face stays too bright or dark. The grade follows faster changes on each frame. Manual exposure settings disable camera automation. **Restore previous exposure** recalls the settings from before the first automatic change in this session.
-- In **Manual**, choose shutter based on the room lighting and lower ISO until skin detail returns. Try 1/60 s under 60 Hz lighting or 1/50 s under 50 Hz lighting. Hardware changes may persist on the camera.
-- The default **Rich** grade is under Controls → Grade. Choose **Compare** to see the difference. The grade is saved locally. Monitor mode never changes the output.
-- **Controls → Grade → Portrait** softens the background using a local Vision person mask. The default is 20/100. Set it to zero to disable it. **Natural skin** (`grade.skin`, 0–100) turns skin hue from red toward beige and leaves other colors alone. The live settings key is `grade.portrait`. Source stays sharp. If Vision falls behind, the grade continues without blur.
-- The Preview photo button lets you preview an image without starting video. It crops to 16:9. Photo preview stops camera publishing.
+- Quit Link Controller so both apps won't write to the same camera. Open Luma and allow camera access. The camera starts and sends to the virtual camera automatically on launch unless **Start camera when Luma opens** is turned off in Settings.
+- The titlebar switch turns the camera and virtual camera output on or off together. Off stops the camera and frees the Link for other apps. Closing the window leaves the camera running; use the switch, the menu bar (**Open Luma**, **Camera: On/Off**, **Quit Luma**) or quit Luma.
+- The preview fills the window. Below it, pick **Original**, **Compare** or **Luma** with the icon control (default **Luma**). Compare shows the source beside the graded result. One quiet status line reports live output and frame rate, Off, or any camera or output error.
+- The **Image** pane on the right tunes the picture live while watching the preview. The titlebar inspector button shows or hides it, and Luma remembers the choice. **Profile** picks a look by the room lighting: **Daylight** (default), **Overcast** (brighter for dull days) or **Evening** (warmer for lamp light). Sliders customise the current profile and mark it **edited** until **Reset** restores the profile.
+- **Automatic** has **Auto exposure** (`grade.adaptive`) and **Even window light** (`grade.evenLight`). **Camera** at the bottom of the pane holds hardware white balance when the camera exposes it; its controls disable while the camera is off.
+- **Background blur** softens the background using a local Vision person mask. **Natural skin** (`grade.skin`) turns skin hue from red toward beige and leaves other colours alone. The live settings key is `grade.portrait`. Source stays sharp. If Vision falls behind, the grade continues without blur.
+- The gear opens **Settings**: version 0.6.0 (build 11), start camera on launch, open at login, anti-flicker 50/60 Hz (`mainsHz`), virtual camera status (with **Set Up** for signed builds or **Open OBS** for unsigned builds when it is missing), revealing the settings file, and loading a preview photo.
 
 ## Live tuning
 
 To share a live frame for tuning, run `touch ~/Library/Application\ Support/Luma/capture`. Within a second Luma saves `source.png` and `output.png` in that folder.
 
+Edit `~/Library/Application Support/Luma/settings.json` and save. Luma checks the file every half second, so in-place saves and atomic replacement both apply. Invalid values leave the last valid profile active. Changing `profile` alone applies that profile while keeping automatic switches; changing `grade` customises it. Settings changes in the app also update this file, including the selected `profile`, the grade values, `startCamera` and `paneOpen`. `--snap` runs use built-in defaults unless `LUMA_SNAP_SETTINGS` names a separate file, so previews never read or write the live settings file. Changing `mainsHz`, `shutter` (denominator) or `initialISO` reapplies the hardware profile on the next available frame. Changing only the grade leaves the current ISO alone. Luma applies its hardware profile and highlight trimming whenever the camera is on; the legacy `automatic` key is still written for settings compatibility.
 
-Edit `~/Library/Application Support/Luma/settings.json` and save. Luma checks the file every half second, so in-place saves and atomic replacement both apply. Invalid values leave the last valid profile active. Grade and Automatic changes in the app also update this file. In Automatic, changing `mainsHz`, `shutter` (denominator) or `initialISO` reapplies the hardware profile on the next available frame. Changing only the grade leaves the current ISO alone.
-
-The footer measures the incoming frame dimensions and cadence after startup and flags input below 4K. Luma uses Lanczos downsampling to produce 1920 × 1080 SDR before grading. The render counter measures completed frames. Zoom can reduce resolution independently; check the sending resolution in Zoom's video statistics.
+Luma uses Lanczos downsampling to produce 1920 × 1080 SDR before grading. Zoom can reduce resolution independently; check the sending resolution in Zoom's video statistics.
 
 ## Meetings
 
-In the signed build, click **Send video**. Approve the camera extension in System Settings when prompted, then select **Luma Virtual Camera** in Zoom. Luma retries the connection while sending is enabled.
+Luma sends to the virtual camera whenever the camera is on.
 
-The unsigned build uses the signed OBS Studio camera extension. Start Virtual Camera once in OBS. Approve the extension under System Settings → General → Login Items & Extensions → Camera Extensions. Stop the virtual camera in OBS and quit OBS. Click **Send video** in Luma. Select **OBS Virtual Camera** in the meeting app. Sending is off on every launch.
+In the signed build, approve the camera extension in System Settings when prompted, then select **Luma Virtual Camera** in Zoom. Luma retries the connection while the camera is on.
 
-If direct publishing fails, turn sending off, open **Clean output**, capture the **Luma Output** window in OBS as a macOS Screen Capture source in Window mode and start OBS Virtual Camera. Keep the output window visible. OBS may request screen recording access for this fallback.
+The unsigned build uses the signed OBS Studio camera extension. Start Virtual Camera once in OBS. Approve the extension under System Settings → General → Login Items & Extensions → Camera Extensions. Stop the virtual camera in OBS and quit OBS. Open Luma and select **OBS Virtual Camera** in the meeting app.
 
 ## Build
 
-Apple Silicon, macOS 15+, Rust, Command Line Tools and Homebrew `libusb`. Run `./build.sh install` to build and install in `~/Applications`. The local build uses ad hoc signing. macOS may ask for camera access again after a rebuild.
+`./build.sh` builds `.build/Luma.app`. `./build.sh install` copies the app to `~/Applications` (or `/Applications` when signed). `SIGN_IDENTITY` selects the signing identity.
 
-The optional Luma Virtual Camera system extension needs an Apple signing identity, matching app and camera profiles and system extension approval. Set `SIGN_IDENTITY`, `TEAM_ID`, `APP_PROFILE` and `CAMERA_PROFILE` for a signed build installed in `/Applications`. Use a clean build directory when switching signing modes.
+## Camera
 
-## Camera protocol
-
-Luma targets USB 2e1a:4c03. The standard UVC controls cover focus, white balance, flicker and image adjustments. The vendor controls follow [CamDeck's Link 2C protocol notes](https://github.com/thevrus/camdeck/blob/main/docs/link2c-protocol.md). HDR shares a bit field, so Luma reads it before changing only bit 2. The USB queue serializes changes and checks readback. The camera delivers processed video, so clipped color channels cannot be recovered in the grade.
+Luma targets USB 2e1a:4c03. The standard UVC controls cover focus, white balance and anti-flicker; the Link 2C extension unit carries exposure, ISO, shutter, HDR and white balance. Luma automatically sets anti-flicker, manual exposure timing, initial ISO and highlight trimming. Changes on the camera may persist after Luma quits.
 
 ## Diagnostics
 
-Choose **Show Logs in Finder** from the Luma menu bar icon. `~/Library/Logs/Luma/Luma.log` records startup, camera and USB events, output status, render failures and recovery. Luma keeps one previous 1 MiB log. It does not log images, face measurements or photo paths.
+`~/Library/Logs/Luma/Luma.log` records startup, camera and USB events, output status, render failures and recovery. Luma keeps one previous 1 MiB log. It does not log images, face measurements or photo paths.

@@ -6,26 +6,72 @@ struct Grade: Codable, Equatable {
     var adaptive = true
     var evenLight = true
     var exposure = 0.0
-    var warmth = 0.0
+    var warmth = 3.0
     var tint = 0.0
-    var contrast = 5.0
-    var highlights = -12.0
-    var shadows = 5.0
-    var blacks = -1.5
-    var vibrance = 14.0
-    var saturation = 3.0
-    var detail = 5.0
-    var portrait: Double?
-    var blurAmount: Double { portrait ?? 20 }
-    var skin: Double?
-    var skinAmount: Double { skin ?? 0 }
+    var contrast = 4.0
+    var highlights = -4.0
+    var shadows = 10.0
+    var blacks = -2.0
+    var vibrance = 2.0
+    var saturation = 0.0
+    var detail = 4.0
+    var portrait: Double? = 12.0
+    var blurAmount: Double { portrait ?? 12.0 }
+    var skin: Double? = 35.0
+    var skinAmount: Double { skin ?? 35.0 }
 
-    static let natural = Grade(contrast: 0, highlights: 0, shadows: 0, blacks: 0,
-                               vibrance: 0, saturation: 0, detail: 0)
-    static let studio = Grade(warmth: 3, contrast: 5, highlights: -20, shadows: 10,
-                              blacks: -2, vibrance: 10, saturation: 2, detail: 3)
-    static let night = Grade(warmth: -3, contrast: 4, highlights: -8, shadows: 2,
-                             blacks: -1, vibrance: 8, saturation: 0, detail: 0)
+    static let daylight = Grade()
+    static let overcast = Grade(exposure: 0.2, shadows: 14)
+    static let evening = Grade(exposure: 0.15, warmth: -4)
+
+    func applyingProfile(_ target: Grade) -> Grade {
+        var next = self
+        next.exposure = target.exposure
+        next.warmth = target.warmth
+        next.tint = target.tint
+        next.contrast = target.contrast
+        next.highlights = target.highlights
+        next.shadows = target.shadows
+        next.blacks = target.blacks
+        next.vibrance = target.vibrance
+        next.saturation = target.saturation
+        next.detail = target.detail
+        next.portrait = target.portrait
+        next.skin = target.skin
+        return next
+    }
+
+    func matchesProfile(_ target: Grade) -> Bool {
+        exposure == target.exposure && warmth == target.warmth && tint == target.tint
+            && contrast == target.contrast && highlights == target.highlights
+            && shadows == target.shadows && blacks == target.blacks
+            && vibrance == target.vibrance && saturation == target.saturation
+            && detail == target.detail && blurAmount == target.blurAmount
+            && skinAmount == target.skinAmount
+    }
+}
+
+enum Profile: String, CaseIterable {
+    case daylight, overcast, evening
+
+    init?(index: Int) {
+        guard Profile.allCases.indices.contains(index) else { return nil }
+        self = Profile.allCases[index]
+    }
+
+    static func matching(_ grade: Grade) -> Profile? {
+        allCases.first { grade.matchesProfile($0.grade) }
+    }
+
+    var index: Int { Profile.allCases.firstIndex(of: self) ?? 0 }
+
+    var grade: Grade {
+        switch self {
+        case .daylight: return Grade.daylight
+        case .overcast: return Grade.overcast
+        case .evening: return Grade.evening
+        }
+    }
 }
 
 enum PipelineError: LocalizedError {

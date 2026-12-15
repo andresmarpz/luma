@@ -18,7 +18,6 @@ final class Engine {
     private var count = 0
     private var start = 0.0
     private var fps = 0.0
-    private var lastScope = 0.0
     private var failedFrames = 0
     private var lastFailure = 0.0
     private var captureStatus = "Connected"
@@ -30,7 +29,6 @@ final class Engine {
         kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunctionKey, kCVImageBufferYCbCrMatrixKey,
         kCVImageBufferGammaLevelKey, kCVImageBufferCGColorSpaceKey,
     ]
-    var scope: ((Int, Histogram) -> Void)?
     var output: ((Int, CVPixelBuffer, CVPixelBuffer, Reading, Double) -> Void)?
     var message: ((Int, String) -> Void)?
     var stream: ((String) -> Void)?
@@ -98,7 +96,6 @@ final class Engine {
             self.cameraTags = nil
             self.renderer?.portrait = Portrait()
             self.count = 0
-            self.lastScope = 0
             self.fps = 0
             self.start = 0
             self.broadcast = false
@@ -124,10 +121,6 @@ final class Engine {
                 if renderer == nil { renderer = try Renderer() }
                 guard let renderer else { return }
                 let src = try renderer.prepare(image)
-                if !active || time - lastScope > 0.15 {
-                    scope?(generation, Histogram(src))
-                    lastScope = time
-                }
                 let reading = meter.measure(src, time: time)
                 let dst = try renderer.render(src, grade, reading, live: active)
                 // Label output like the Link so meeting apps convert both the same way.
@@ -175,22 +168,22 @@ final class Engine {
 
 final class Studio {
     private let engine = Engine()
-    var captureSummary: String { engine.capture.summary }
     private let usb = DispatchQueue(label: "Luma.USB")
     private let camera = Hardware()
     private var generation = 0
     var live = false { didSet { updateMenu() } }
-    var source: CVPixelBuffer?
     var result: CVPixelBuffer?
-    var histogram = Histogram()
     var fps = 0.0
-    var readout = Reading()
     var status = "Camera off"
     var hardware = [String: Int]()
-    var savedExposure: [String: Int]?
+    var profile: Profile = .daylight
+    var mainsHz = 50
+    var startCamera = true
+    var paneOpen = true
+    var hardwareError = ""
+    private var hardwareWrites: [String: DispatchWorkItem] = [:]
     private var writes = 0
     var adjusting: Bool { writes > 0 }
-    var deviceStatus = "Reading camera…"
     var streamStatus = ""
     private var sendOnFirstFrame = false
     var publish = false {
@@ -210,6 +203,10 @@ final class Studio {
         var next = settings.current
         next.grade = grade
         next.automatic = automatic
+        next.profile = profile.rawValue
+        next.mainsHz = mainsHz
+        next.startCamera = startCamera
+        next.paneOpen = paneOpen
         if next != settings.current { settings.save(next) }
     }
 
@@ -220,38 +217,60 @@ final class Studio {
         }
     }
     init() {
-        grade =
-            (try? JSONDecoder().decode(Grade.self, from: UserDefaults.standard.data(forKey: "grade") ?? Data()))
-            ?? Grade()
+        grade = Grade()
         if CommandLine.arguments.contains("--snap") {
-            if let data = try? Data(contentsOf: TuningFile.location),
-                let profile = try? JSONDecoder().decode(Tuning.self, from: data), profile.valid {
-                grade = profile.grade
-                automatic = profile.automatic
+            let path = ProcessInfo.processInfo.environment["LUMA_SNAP_SETTINGS"] ?? ""
+            if !path.isEmpty,
+                let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+                let tuning = try? JSONDecoder().decode(Tuning.self, from: data), tuning.valid {
+                grade = tuning.grade
+                automatic = tuning.automatic
+                mainsHz = tuning.mainsHz
+                startCamera = tuning.startCamera
+                paneOpen = tuning.paneOpen
+                profile = Profile.matching(grade) ?? Profile(rawValue: tuning.profile) ?? .daylight
             }
         } else {
-            let file = TuningFile(Tuning(automatic: automatic, grade: grade))
+            loading = true
+            let file = TuningFile(Tuning(automatic: automatic, profile: profile.rawValue, grade: grade, startCamera: startCamera, paneOpen: paneOpen))
             settings = file
             grade = file.current.grade
             automatic = file.current.automatic
+            mainsHz = file.current.mainsHz
+            startCamera = file.current.startCamera
+            paneOpen = file.current.paneOpen
+            profile = Profile.matching(grade) ?? Profile(rawValue: file.current.profile) ?? .daylight
+            loading = false
             file.changed = { [weak self] old, next in
                 guard let self else { return }
                 self.loading = true
-                defer { self.loading = false }
-                if old.grade != next.grade { self.grade = next.grade }
+                var appliedProfile = false
+                if old.grade != next.grade {
+                    self.grade = next.grade
+                    if let stored = Profile(rawValue: next.profile) { self.profile = stored }
+                } else if old.profile != next.profile, let picked = Profile(rawValue: next.profile) {
+                    self.profile = picked
+                    self.grade = self.grade.applyingProfile(picked.grade)
+                    appliedProfile = true
+                }
                 if old.automatic != next.automatic {
                     self.automatic = next.automatic
-                    self.needsProfile = next.automatic
-                }
-                if old.shutter != next.shutter || old.initialISO != next.initialISO || old.mainsHz != next.mainsHz {
                     self.needsProfile = true
                 }
+                if old.mainsHz != next.mainsHz {
+                    self.mainsHz = next.mainsHz
+                    self.needsProfile = true
+                }
+                if old.startCamera != next.startCamera { self.startCamera = next.startCamera }
+                if old.paneOpen != next.paneOpen { self.paneOpen = next.paneOpen }
+                if old.shutter != next.shutter || old.initialISO != next.initialISO {
+                    self.needsProfile = true
+                }
+                self.loading = false
+                if appliedProfile { self.persist() }
             }
         }
         engine.update(grade, publish: false)
-        engine.scope = { [weak self] id, h in
-            DispatchQueue.main.async { if self?.generation == id { self?.histogram = h } }
-        }
         // A busy window must not retain every frame in the render pool.
         let previewSlot = DispatchSemaphore(value: 1)
         engine.output = { [weak self] id, a, b, reading, fps in
@@ -260,13 +279,11 @@ final class Studio {
                 defer { previewSlot.signal() }
                 guard let self, self.generation == id else { return }
                 autoreleasepool { present(a, b) }
-                self.source = a
                 self.result = b
                 if self.live && self.sendOnFirstFrame {
                     self.sendOnFirstFrame = false
                     self.publish = true
                 }
-                self.readout = reading
                 self.protectHighlights(reading)
                 self.fps = fps
             }
@@ -279,10 +296,9 @@ final class Studio {
                 if text.contains("disconnected") || text.contains("capture error") {
                     self.started = false
                     self.needsProfile = true
-                    self.sendOnFirstFrame = false
+                    self.sendOnFirstFrame = self.live
                     self.result = nil
                     present(nil, nil)
-                    self.source = nil
                     self.publish = false
                 }
                 if text.contains("ready:") { self.refresh() }
@@ -292,31 +308,62 @@ final class Studio {
             DispatchQueue.main.async { self?.streamStatus = text }
         }
         if CommandLine.arguments.contains("--snap") {
-            do {
-                hardware = try camera.read()
-                deviceStatus = "Link 2C  ·  USB"
-            } catch { deviceStatus = error.localizedDescription }
+            hardware = (try? camera.read()) ?? [:]
         } else {
             refresh()
         }
     }
 
-    func select(live: Bool, image: CIImage? = nil, send: Bool = false) {
+    func select(live: Bool, image: CIImage? = nil) {
         needsProfile = live
-        sendOnFirstFrame = live && send
+        sendOnFirstFrame = live
         started = false
         generation += 1
         publish = false
         self.live = live
         status = live ? "Connecting…" : image == nil ? "Camera off" : "Still preview"
         present(nil, nil)
-        source = nil
         result = nil
-        histogram = Histogram()
-        readout = Reading()
         fps = 0
         engine.select(generation, live: live, image: image)
+    }
 
+    func setProfile(_ index: Int) {
+        guard let next = Profile(index: index) else { return }
+        profile = next
+        grade = grade.applyingProfile(next.grade)
+    }
+
+    func setStartCamera(_ on: Bool) {
+        startCamera = on
+        persist()
+    }
+
+    func setPaneOpen(_ open: Bool) {
+        paneOpen = open
+        persist()
+    }
+
+    func setHardware(_ key: String, _ value: Int) {
+        guard live, result != nil, ["autoWhiteBalance", "whiteBalance"].contains(key) else { return }
+        hardware[key] = value
+        hardwareWrites[key]?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.refresh(key, value) }
+        hardwareWrites[key] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
+    func setMainsHz(_ hz: Int) {
+        guard hz == 50 || hz == 60 else { return }
+        mainsHz = hz
+        persist()
+        started = false
+        if live && result != nil {
+            needsProfile = false
+            refresh("profile")
+        } else {
+            needsProfile = true
+        }
     }
 
     func loadImage() {
@@ -339,16 +386,16 @@ final class Studio {
     private var lastTrim = 0.0
     private var pendingDirection = 0
     private var pendingSince = 0.0
-    var automatic = !UserDefaults.standard.bool(forKey: "manualCamera") {
+    var automatic = false {
         didSet {
             persist()
-            if automatic && !loading { needsProfile = true }
+            if !loading { needsProfile = true }
             started = false
         }
     }
 
     private func protectHighlights(_ reading: Reading) {
-        guard automatic, live, !adjusting else { return }
+        guard live, !adjusting else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if needsProfile, settings != nil {
             needsProfile = false
@@ -360,7 +407,6 @@ final class Studio {
             started = true
             lastTrim = now
             pendingDirection = 0
-            if savedExposure == nil, hardware["mode"] != nil { savedExposure = hardware }
             return
         }
         guard reading.face != nil, let mode = hardware["mode"] else {
@@ -378,7 +424,6 @@ final class Studio {
         guard direction != 0, now - lastTrim > (severe ? 0.4 : 0.65),
             now - pendingSince > (severe ? 0.1 : direction < 0 ? 0.16 : 0.45)
         else { return }
-        if savedExposure == nil { savedExposure = hardware }
         if mode == 1, let iso = hardware["iso"] {
             let stops = [100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600]
             let options = stops.filter { direction > 0 ? $0 > iso : $0 < iso }
@@ -399,53 +444,27 @@ final class Studio {
     func refresh(_ key: String? = nil, _ value: Int = 0) {
         if key != nil { writes += 1 }
         let profile = settings?.current
-        let previous = savedExposure
         usb.async {
             do {
                 if let key { Diagnostics.write("USB set \(key)=\(value)") }
                 if key == "profile", let profile {
-                    let before = try self.camera.read()
-                    if previous == nil { DispatchQueue.main.async { self.savedExposure = before } }
                     try profile.apply(to: self.camera)
-                } else if key == "daylight" {
-                    let snapshot = try self.camera.read()
-                    if previous == nil {
-                        DispatchQueue.main.async { self.savedExposure = snapshot }
-                    }
-                    if snapshot["mode"] != 2 { try self.camera.set("mode", 2) }
-                    if snapshot["ev"] != -60 { try self.camera.set("ev", -60) }
-                    if snapshot["autoWhiteBalance"] == 0 { try self.camera.set("autoWhiteBalance", 1) }
-                    if snapshot["autoFocus"] == 0 { try self.camera.set("autoFocus", 1) }
-                } else if key == "restore", let previous, let mode = previous["mode"] {
-                    if let hz = previous["antiFlicker"] { try self.camera.set("antiFlicker", hz) }
-                    try self.camera.set("mode", mode)
-                    if mode == 2, let ev = previous["ev"] { try self.camera.set("ev", ev) }
-                    if mode == 1 {
-                        if let iso = previous["iso"] { try self.camera.set("iso", iso) }
-                        if let denominator = previous["shutter"] {
-                            let shutter = [30, 50, 60, 100, 125, 250, 500, 1000, 2000].first {
-                                abs($0 - denominator) <= 1
-                            }
-                            try self.camera.set("shutter", shutter ?? denominator)
-                        }
-                    }
                 } else if let key {
                     try self.camera.set(key, value)
                 }
                 let data = try self.camera.read()
                 DispatchQueue.main.async {
-                    if key == "restore" { self.savedExposure = nil }
                     if key != nil { self.writes -= 1 }
+                    self.hardwareError = ""
                     self.hardware = data
-                    self.deviceStatus = "Link 2C  ·  USB"
                 }
             } catch {
                 let data = key == nil ? nil : try? self.camera.read()
                 DispatchQueue.main.async {
                     if key != nil { self.writes -= 1 }
-                    if key == "daylight" || key == "ev" || key == "iso" { self.automatic = false }
+                    if key == "ev" || key == "iso" { self.automatic = false }
                     Diagnostics.write("USB \(key ?? "refresh"): \(error.localizedDescription)")
-                    self.deviceStatus = error.localizedDescription
+                    self.hardwareError = error.localizedDescription
                     self.hardware = data ?? [:]
                 }
             }
