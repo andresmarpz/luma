@@ -44,6 +44,13 @@ kernel void grade(texture2d<float, access::sample> src [[texture(0)]],
     float skin = smoothstep(.01,.07,c.r-c.g)*smoothstep(-.025,.03,c.g-c.b);
     float boost = p[12]*(1.-smoothstep(.05,.55,range))*(1.-.68*skin);
     chroma *= max(0.,1.+p[13]+boost);
+    if (p[15] > 0.) {
+        // Rotate skin hue from red toward yellow, up to 8 degrees, and calm its saturation slightly.
+        float a = p[15]*skin*.14;
+        float3 k = float3(.57735);
+        chroma = chroma*cos(a) + cross(k,chroma)*sin(a) + k*dot(k,chroma)*(1.-cos(a));
+        chroma *= 1.-p[15]*skin*.12;
+    }
     t = saturate(t);
     float fit = min((1.-t)/max(.0001,max(max(chroma.r,chroma.g),chroma.b)),
                     t/max(.0001,-min(min(chroma.r,chroma.g),chroma.b)));

@@ -740,6 +740,8 @@ fn grade_tab(s: &crate::State, k: &Kit) -> Vec<El> {
     items.push(card(k, "portrait", "Portrait", None, vec![
         slider_row(k, "grade-portrait", "Background blur", Target::Grade("portrait"),
             grade_num(data, "portrait"), Scale::Range { min: 0., max: 100., step: 1., fmt: Fmt::Int }, false),
+        slider_row(k, "grade-skin", "Natural skin", Target::Grade("skin"),
+            grade_num(data, "skin"), Scale::Range { min: 0., max: 100., step: 1., fmt: Fmt::Int }, false),
     ]));
     let mut sliders = Vec::new();
     for (field, label, key, min, max, step, fmt) in [

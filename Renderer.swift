@@ -17,6 +17,8 @@ struct Grade: Codable, Equatable {
     var detail = 5.0
     var portrait: Double?
     var blurAmount: Double { portrait ?? 20 }
+    var skin: Double?
+    var skinAmount: Double { skin ?? 0 }
 
     static let natural = Grade(contrast: 0, highlights: 0, shadows: 0, blacks: 0,
                                vibrance: 0, saturation: 0, detail: 0)
@@ -121,7 +123,7 @@ final class Renderer {
             g.exposure + (g.adaptive ? r.ev : 0), g.evenLight ? r.balance : 0,
             face.midX, 1 - face.midY, face.width, face.height,
             g.warmth/100, g.tint/100, g.contrast/100, g.highlights/100,
-            g.shadows/100, g.blacks/100, g.vibrance/100, g.saturation/100, g.detail/100
+            g.shadows/100, g.blacks/100, g.vibrance/100, g.saturation/100, g.detail/100, g.skinAmount/100
         ]
         pass.setComputePipelineState(pipeline)
         pass.setTexture(CVMetalTextureGetTexture(source), index: 0)

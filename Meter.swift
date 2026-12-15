@@ -39,7 +39,7 @@ final class Meter {
 
     private let minEV = -1.35
     private let maxEV = 1.15
-    private let maxBalance = 0.48
+    private let maxBalance = 0.34
     private let clipLevel: UInt8 = 250
 
     private var lastTime: Double?
@@ -211,7 +211,7 @@ final class Meter {
     private func balanceTarget(left: Double, right: Double) -> Double {
         let leftLinear = max(Meter.srgbToLinear(left), Meter.minLinear)
         let rightLinear = max(Meter.srgbToLinear(right), Meter.minLinear)
-        return clamp(0.54 * log2(rightLinear / leftLinear), -maxBalance, maxBalance)
+        return clamp(0.38 * log2(rightLinear / leftLinear), -maxBalance, maxBalance)
     }
 
     private func smooth(

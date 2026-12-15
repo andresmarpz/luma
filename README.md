@@ -8,7 +8,7 @@ A Rune Kit desktop app with a Swift camera engine for the Insta360 Link 2C. It r
 - Select **Source**. **Automatic** starts at 50 Hz, 1/50 s and ISO 250. It adjusts ISO when your face stays too bright or dark. The grade follows faster changes on each frame. Manual exposure settings disable camera automation. **Restore previous exposure** recalls the settings from before the first automatic change in this session.
 - In **Manual**, choose shutter based on the room lighting and lower ISO until skin detail returns. Try 1/60 s under 60 Hz lighting or 1/50 s under 50 Hz lighting. Hardware changes may persist on the camera.
 - The default **Rich** grade is under Controls → Grade. Choose **Compare** to see the difference. The grade is saved locally. Monitor mode never changes the output.
-- **Controls → Grade → Portrait** softens the background using a local Vision person mask. The default is 20/100. Set it to zero to disable it. The live settings key is `grade.portrait`. Source stays sharp. If Vision falls behind, the grade continues without blur.
+- **Controls → Grade → Portrait** softens the background using a local Vision person mask. The default is 20/100. Set it to zero to disable it. **Natural skin** (`grade.skin`, 0–100) turns skin hue from red toward beige and leaves other colors alone. The live settings key is `grade.portrait`. Source stays sharp. If Vision falls behind, the grade continues without blur.
 - The Preview photo button lets you preview an image without starting video. It crops to 16:9. Photo preview stops camera publishing.
 
 ## Live tuning

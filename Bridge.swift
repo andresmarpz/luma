@@ -83,6 +83,7 @@ private func cleanOutput() {
 public func snapshot() -> UnsafeMutablePointer<CChar>? {
     var color = studio.grade
     color.portrait = nil
+    color.skin = nil
     let r = studio.readout
     let values: [String: Any] = [
         "version": runningVersion, "capture": studio.captureSummary, "automatic": studio.automatic, "live": studio.live, "status": studio.status, "publish": studio.publish,
@@ -94,7 +95,7 @@ public func snapshot() -> UnsafeMutablePointer<CChar>? {
         "bundled": activation.bundled, "activation": activation.message,
         "preset": presets.firstIndex(of: color) ?? -1,
         "grade": ((try? JSONSerialization.jsonObject(with: JSONEncoder().encode(studio.grade))) as? [String: Any] ?? [:])
-            .merging(["portrait": studio.grade.blurAmount]) { _, value in value },
+            .merging(["portrait": studio.grade.blurAmount, "skin": studio.grade.skinAmount]) { _, value in value },
     ]
     guard let data = try? JSONSerialization.data(withJSONObject: values) else { return nil }
     return strdup(String(decoding: data, as: UTF8.self))
@@ -123,9 +124,11 @@ public func command(_ raw: UnsafePointer<CChar>, _ value: Double) {
         if presets.indices.contains(Int(value)) {
             var preset = presets[Int(value)]
             preset.portrait = studio.grade.portrait
+            preset.skin = studio.grade.skin
             studio.grade = preset
         }
     case "grade.portrait": studio.grade.portrait = min(100, max(0, value))
+    case "grade.skin": studio.grade.skin = min(100, max(0, value))
     case "grade.adaptive": studio.grade.adaptive = value != 0
     case "grade.evenLight": studio.grade.evenLight = value != 0
     default:
