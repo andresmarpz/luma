@@ -25,3 +25,7 @@ The optional Luma Camera system extension needs an Apple signing identity, match
 ## Camera protocol
 
 Luma targets USB 2e1a:4c03. The standard UVC controls cover focus, white balance, flicker and image adjustments. The vendor controls follow [CamDeck's Link 2C protocol notes](https://github.com/thevrus/camdeck/blob/main/docs/link2c-protocol.md). HDR shares a bit field, so Luma reads it before changing only bit 2. The USB queue serializes changes and checks readback. The camera delivers processed video, so clipped color channels cannot be recovered in the grade.
+
+## Diagnostics
+
+Choose **Show Logs in Finder** from the Luma menu bar icon. `~/Library/Logs/Luma/Luma.log` records startup, camera and USB events, output status, render failures and recovery. Luma keeps one previous 1 MiB log. It does not log images, face measurements or photo paths.

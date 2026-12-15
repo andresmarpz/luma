@@ -13,6 +13,9 @@ public typealias FrameCallback =
 
 @_cdecl("luma_setup")
 public func setup(_ callback: @escaping FrameCallback) {
+    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+    let mode = CommandLine.arguments.contains("--snap") ? "snapshot" : "desktop"
+    Diagnostics.write("launch Luma \(version) \(mode) \(ProcessInfo.processInfo.operatingSystemVersionString)")
     receive = callback
     _ = studio
     let args = CommandLine.arguments
@@ -179,7 +182,7 @@ private final class Menu: NSObject, NSMenuDelegate {
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        for (n, title) in ["Show Luma", studio.live ? "Stop Camera" : "Start Camera", "Clean Output", "Quit Luma"]
+        for (n, title) in ["Show Luma", studio.live ? "Stop Camera" : "Start Camera", "Clean Output", "Show Logs in Finder", "Quit Luma"]
             .enumerated()
         {
             let action = menu.addItem(withTitle: title, action: #selector(performAction(_:)), keyEquivalent: "")
@@ -191,6 +194,7 @@ private final class Menu: NSObject, NSMenuDelegate {
         switch item.tag {
         case 1: studio.select(live: !studio.live)
         case 2: cleanOutput()
+        case 3: NSWorkspace.shared.activateFileViewerSelecting([Diagnostics.file])
         default: callback?(Int32(item.tag))
         }
     }

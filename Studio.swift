@@ -18,6 +18,11 @@ final class Engine {
     private var start = 0.0
     private var fps = 0.0
     private var lastScope = 0.0
+    private var failedFrames = 0
+    private var lastFailure = 0.0
+    private var captureStatus = "Connected"
+    private var rendered = 0
+    private var lastSummary = 0.0
     var scope: ((Int, Histogram) -> Void)?
     var output: ((Int, CVPixelBuffer, CVPixelBuffer, Reading, Double) -> Void)?
     var message: ((Int, String) -> Void)?
@@ -32,15 +37,27 @@ final class Engine {
             }
         }
         capture.onStatus = { [weak self] status in
+            Diagnostics.write("capture: " + status)
             self?.queue.async { [weak self] in
-                if let self, self.active { self.message?(self.generation, status) }
+                if let self, self.active {
+                    self.captureStatus = status
+                    self.message?(self.generation, status)
+                }
             }
         }
-        publisher.onStatus = { [weak self] text in self?.stream?(text) }
+        publisher.onStatus = { [weak self] text in
+            Diagnostics.write("output: " + text)
+            self?.stream?(text)
+        }
     }
 
     func select(_ id: Int, live: Bool, image: CIImage? = nil) {
         queue.async {
+            Diagnostics.write("session \(id): live=\(live) still=\(image != nil)")
+            self.failedFrames = 0
+            self.rendered = 0
+            self.lastSummary = 0
+            self.captureStatus = live ? "Connected" : "Still preview"
             self.generation = id
             self.active = live
             self.still = image
@@ -60,6 +77,7 @@ final class Engine {
         queue.async {
             self.grade = grade
             if self.broadcast && !publish { self.publisher.stop() }
+            if publish != self.broadcast { Diagnostics.write("publish=\(publish)") }
             self.broadcast = publish
             if let image = self.still { self.draw(image, time: ProcessInfo.processInfo.systemUptime) }
         }
@@ -85,9 +103,26 @@ final class Engine {
                     count = 1
                     start = time
                 }
+                rendered += 1
+                if failedFrames > 0 {
+                    Diagnostics.write("render recovered after \(failedFrames) failed frames")
+                    failedFrames = 0
+                    message?(generation, captureStatus)
+                }
+                if rendered == 1 || time - lastSummary >= 60 {
+                    Diagnostics.write("render input=\(Int(image.extent.width))x\(Int(image.extent.height)) output=1920x1080 frames=\(rendered) fps=\(Int(fps.rounded())) publishing=\(broadcast)")
+                    lastSummary = time
+                }
                 output?(generation, src, dst, reading, fps)
             } catch {
-                message?(generation, "Render: \(error.localizedDescription)")
+                failedFrames += 1
+                let now = ProcessInfo.processInfo.systemUptime
+                if failedFrames == 1 || now - lastFailure >= 5 {
+                    lastFailure = now
+                    let reason = error.localizedDescription
+                    Diagnostics.write("render failed: \(reason) domain=\((error as NSError).domain) code=\((error as NSError).code) input=\(image.extent.size) rendered=\(rendered) consecutive=\(failedFrames) live=\(active) publishing=\(broadcast)")
+                    message?(generation, "Render: " + reason)
+                }
             }
         }
     }
@@ -133,8 +168,12 @@ final class Studio {
         engine.scope = { [weak self] id, h in
             DispatchQueue.main.async { if self?.generation == id { self?.histogram = h } }
         }
+        // A busy window must not retain every frame in the render pool.
+        let previewSlot = DispatchSemaphore(value: 1)
         engine.output = { [weak self] id, a, b, reading, fps in
+            guard previewSlot.wait(timeout: .now()) == .success else { return }
             DispatchQueue.main.async {
+                defer { previewSlot.signal() }
                 guard let self, self.generation == id else { return }
                 present(a, b)
                 self.source = a
@@ -268,6 +307,7 @@ final class Studio {
         let previous = savedExposure
         usb.async {
             do {
+                if let key { Diagnostics.write("USB set \(key)=\(value)") }
                 if key == "daylight" {
                     let snapshot = try self.camera.read()
                     if previous == nil {
@@ -304,6 +344,7 @@ final class Studio {
                 DispatchQueue.main.async {
                     if key != nil { self.writes -= 1 }
                     if key == "daylight" || key == "ev" || key == "iso" { self.automatic = false }
+                    Diagnostics.write("USB \(key ?? "refresh"): \(error.localizedDescription)")
                     self.deviceStatus = error.localizedDescription
                     self.hardware = data ?? [:]
                 }

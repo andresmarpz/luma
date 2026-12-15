@@ -24,7 +24,20 @@ struct Grade: Codable, Equatable {
                              blacks: -1, vibrance: 8, saturation: 0, detail: 0)
 }
 
-enum PipelineError: Error { case metal, buffer, command }
+enum PipelineError: LocalizedError {
+    case metal, command
+    case buffer(String, CVReturn)
+
+    var errorDescription: String? {
+        switch self {
+        case .metal: return "Metal device or grade shader unavailable"
+        case .command: return "Cannot start Metal compute pass"
+        case .buffer(let operation, let code):
+            let detail = code == kCVReturnWouldExceedAllocationThreshold ? "12-buffer limit reached" : "Core Video failure"
+            return "\(operation): \(detail) (\(code))"
+        }
+    }
+}
 final class Renderer {
     private let queue: MTLCommandQueue
     private let pipeline: MTLComputePipelineState
@@ -48,41 +61,49 @@ final class Renderer {
             kCVPixelBufferIOSurfacePropertiesKey as String: [:],
             kCVPixelBufferMetalCompatibilityKey as String: true
         ]
-        CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
+        let poolStatus = CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
+        guard poolStatus == kCVReturnSuccess, let pool else { throw PipelineError.buffer("Create pool", poolStatus) }
         var cache: CVMetalTextureCache?
-        CVMetalTextureCacheCreate(nil, nil, gpu, nil, &cache)
-        guard let pool, let cache else { throw PipelineError.buffer }
+        let cacheStatus = CVMetalTextureCacheCreate(nil, nil, gpu, nil, &cache)
+        guard cacheStatus == kCVReturnSuccess, let cache else { throw PipelineError.buffer("Create texture cache", cacheStatus) }
         self.pool = pool
         self.cache = cache
     }
 
-    private func allocate() throws -> CVPixelBuffer {
+    private func allocate(_ role: String) throws -> CVPixelBuffer {
         var pixel: CVPixelBuffer?
         let limit = [kCVPixelBufferPoolAllocationThresholdKey: 12] as CFDictionary
-        CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limit, &pixel)
-        guard let pixel else { throw PipelineError.buffer }
+        var status = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limit, &pixel)
+        if status == kCVReturnWouldExceedAllocationThreshold {
+            CVMetalTextureCacheFlush(cache, 0)
+            context.clearCaches()
+            status = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limit, &pixel)
+        }
+        guard status == kCVReturnSuccess, let pixel else { throw PipelineError.buffer("Allocate " + role, status) }
         CVBufferSetAttachment(pixel, kCVImageBufferCGColorSpaceKey, space, .shouldPropagate)
         return pixel
     }
 
     func prepare(_ image: CIImage) throws -> CVPixelBuffer {
-        let pixel = try allocate()
+        let pixel = try allocate("source")
         let scale = 1920 / image.extent.width
         let scaled = image.transformed(by: .init(scaleX: scale, y: scale), highQualityDownsample: true)
         context.render(scaled, to: pixel, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), colorSpace: space)
         return pixel
     }
 
-    private func texture(_ pixel: CVPixelBuffer) throws -> CVMetalTexture {
+    private func texture(_ pixel: CVPixelBuffer, _ role: String) throws -> CVMetalTexture {
         var tex: CVMetalTexture?
-        CVMetalTextureCacheCreateTextureFromImage(nil, cache, pixel, nil, .bgra8Unorm, 1920, 1080, 0, &tex)
-        guard let tex else { throw PipelineError.buffer }
+        let status = CVMetalTextureCacheCreateTextureFromImage(nil, cache, pixel, nil, .bgra8Unorm, 1920, 1080, 0, &tex)
+        guard status == kCVReturnSuccess, let tex, CVMetalTextureGetTexture(tex) != nil else {
+            throw PipelineError.buffer("Map " + role + " texture", status)
+        }
         return tex
     }
 
     func render(_ src: CVPixelBuffer, _ g: Grade, _ r: Reading) throws -> CVPixelBuffer {
-        let dst = try allocate()
-        let source = try texture(src), target = try texture(dst)
+        let dst = try allocate("grade")
+        let source = try texture(src, "source"), target = try texture(dst, "grade")
         guard let cmd = queue.makeCommandBuffer(), let pass = cmd.makeComputeCommandEncoder() else {
             throw PipelineError.command
         }
