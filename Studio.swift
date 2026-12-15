@@ -3,6 +3,7 @@ import CoreImage
 import UniformTypeIdentifiers
 
 final class Engine {
+    private static let display = CGColorSpace(name: CGColorSpace.sRGB)!
     let capture = Capture()
     private let queue = DispatchQueue(label: "Luma.render", qos: .userInteractive)
     private let gate = DispatchSemaphore(value: 2)
@@ -33,7 +34,8 @@ final class Engine {
             guard let self, self.gate.wait(timeout: .now()) == .success else { return }
             self.queue.async {
                 defer { self.gate.signal() }
-                if self.active { self.draw(CIImage(cvPixelBuffer: pixel), time: time) }
+                // Meeting apps show Link pixels as sRGB. Its BT.709 tag would lift midtones here.
+                if self.active { self.draw(CIImage(cvPixelBuffer: pixel, options: [.colorSpace: Self.display]), time: time) }
             }
         }
         capture.onStatus = { [weak self] status in

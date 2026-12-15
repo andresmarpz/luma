@@ -30,40 +30,41 @@ struct Tuning: Codable, Equatable {
     }
 }
 
-// Watch the directory so editors can replace the file atomically.
+// Poll the file so both in-place saves and atomic replacement reload.
 final class TuningFile {
     static let location = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Luma/settings.json")
     private let url: URL
-    private var watcher: DispatchSourceFileSystemObject?
-    private var pending: DispatchWorkItem?
+    private var timer: DispatchSourceTimer?
+    private var stamp: Date?
     private(set) var current: Tuning
     var changed: ((Tuning, Tuning) -> Void)?
 
     init(_ initial: Tuning, url: URL = location) {
         current = initial
         self.url = url
-        let dir = url.deletingLastPathComponent()
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: url.path) { reload() } else { save(initial) }
-            let fd = open(dir.path, O_EVTONLY)
-            guard fd >= 0 else { Diagnostics.write("settings: cannot watch directory"); return }
-            let source = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: fd, eventMask: [.write, .rename], queue: .main)
-            source.setCancelHandler { close(fd) }
-            source.setEventHandler { [weak self] in
-                self?.pending?.cancel()
-                let work = DispatchWorkItem { [weak self] in self?.reload() }
-                self?.pending = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
-            }
-            watcher = source
-            source.resume()
         } catch { Diagnostics.write("settings: directory unavailable") }
+        stamp = modified()
+        let source = DispatchSource.makeTimerSource(queue: .main)
+        source.schedule(deadline: .now() + 0.5, repeating: 0.5)
+        source.setEventHandler { [weak self] in
+            guard let self, let date = self.modified(), date != self.stamp else { return }
+            self.stamp = date
+            self.reload()
+        }
+        timer = source
+        source.resume()
     }
 
-    deinit { watcher?.cancel() }
+    deinit { timer?.cancel() }
+
+    private func modified() -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
 
     func save(_ next: Tuning) {
         guard next.valid else { return }
