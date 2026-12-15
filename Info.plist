@@ -6,8 +6,8 @@
 <key>CFBundleExecutable</key><string>Luma</string>
 <key>CFBundleIconFile</key><string>Luma.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3.0</string>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleVersion</key><string>5</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSCameraUsageDescription</key><string>Preview, meter and color-grade your Link 2C locally.</string>
 <key>NSCameraUseContinuityCameraDeviceType</key><true/>

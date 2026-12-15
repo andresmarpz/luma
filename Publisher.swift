@@ -39,7 +39,7 @@ final class Publisher {
             nextCheck = now + 2
             guard let match = findSinkStream() else {
                 detach()
-                status("No virtual camera found. Check Camera Extensions in System Settings.")
+                status(Self.deviceUID == Self.nativeUID ? "Allow Luma Virtual Camera in Camera Extensions." : "OBS Virtual Camera unavailable. Complete setup above.")
                 return
             }
             if deviceID != match.device || streamID != match.stream || queue == nil {

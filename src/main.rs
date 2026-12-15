@@ -185,6 +185,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         "Send video"
                     })
                     .on_press(|s: &mut State| {
+                        if s.data["publish"] != true {
+                            s.tab = 2;
+                            s.expanded = true;
+                        }
                         if s.data["live"] == true {
                             s.command("publish", if s.data["publish"] == true { 0. } else { 1. })
                         } else {

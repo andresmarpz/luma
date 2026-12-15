@@ -62,6 +62,7 @@ final class Engine {
             self.active = live
             self.still = image
             self.meter = Meter()
+            self.renderer?.portrait = Portrait()
             self.count = 0
             self.lastScope = 0
             self.fps = 0
@@ -94,7 +95,7 @@ final class Engine {
                     lastScope = time
                 }
                 let reading = meter.measure(src, time: time)
-                let dst = try renderer.render(src, grade, reading)
+                let dst = try renderer.render(src, grade, reading, live: active)
                 if active && broadcast { publisher.send(dst, time: time) }
                 if start == 0 { start = time }
                 count += 1

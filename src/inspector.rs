@@ -737,6 +737,10 @@ fn grade_tab(s: &crate::State, k: &Kit) -> Vec<El> {
         ],
     ));
 
+    items.push(card(k, "portrait", "Portrait", None, vec![
+        slider_row(k, "grade-portrait", "Background blur", Target::Grade("portrait"),
+            grade_num(data, "portrait"), Scale::Range { min: 0., max: 100., step: 1., fmt: Fmt::Int }, false),
+    ]));
     let mut sliders = Vec::new();
     for (field, label, key, min, max, step, fmt) in [
         ("exposure", "Exposure", "grade-exposure", -2.0, 2.0, 0.05, Fmt::Signed2),
@@ -812,11 +816,11 @@ fn output_tab(s: &crate::State, k: &Kit) -> Vec<El> {
     } else {
         camera.push(note(
             k,
-            "Enable OBS Virtual Camera once in OBS, then stop it and quit OBS. Allow the extension in System Settings if asked.",
+            "Open OBS and click Start Virtual Camera. Allow OBS in System Settings → General → Login Items & Extensions → Camera Extensions. Stop the virtual camera in OBS and quit OBS.",
         ));
         camera.push(note(
             k,
-            "Turn on sending here and choose OBS Virtual Camera in your meeting.",
+            "Click Send video, then choose OBS Virtual Camera in Zoom.",
         ));
     }
     let send_label = if bundled { "Send to Luma Virtual Camera" } else { "Send to OBS Virtual Camera" };
@@ -835,7 +839,7 @@ fn output_tab(s: &crate::State, k: &Kit) -> Vec<El> {
     } else if !ready {
         camera.push(note(k, "Start the camera to send output."));
     }
-    items.push(card(k, "output-camera", "Virtual camera", None, camera));
+    items.insert(0, card(k, "output-camera", "Virtual camera", None, camera));
 
     items.push(Divider::horizontal().build(k).key("output-divider"));
     items.push(
@@ -869,7 +873,7 @@ pub fn inspector(s: &crate::State, cx: &mut rune::Cx<crate::State>) -> El {
         .key("titles")
         .grow(1.0)
         .gap(1.0)
-        .child(text("Luma").key("title").font(title_style()).color(k.c.text_base))
+        .child(text(format!("Luma {}", text_at(&s.data, "version"))).key("title").font(title_style()).color(k.c.text_base))
         .child(
             text(if publish { "Camera output" } else { "Camera studio" })
                 .key("subtitle")

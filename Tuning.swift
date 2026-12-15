@@ -14,7 +14,7 @@ struct Tuning: Codable, Equatable {
             && abs(grade.contrast) <= 50 && (-100...50).contains(grade.highlights)
             && abs(grade.shadows) <= 50 && abs(grade.blacks) <= 20
             && (-50...100).contains(grade.vibrance) && (-100...60).contains(grade.saturation)
-            && (0...50).contains(grade.detail)
+            && (0...50).contains(grade.detail) && (0...100).contains(grade.blurAmount)
     }
 
     func apply(to camera: Hardware) throws {

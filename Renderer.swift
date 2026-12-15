@@ -15,6 +15,8 @@ struct Grade: Codable, Equatable {
     var vibrance = 14.0
     var saturation = 3.0
     var detail = 5.0
+    var portrait: Double?
+    var blurAmount: Double { portrait ?? 20 }
 
     static let natural = Grade(contrast: 0, highlights: 0, shadows: 0, blacks: 0,
                                vibrance: 0, saturation: 0, detail: 0)
@@ -39,6 +41,7 @@ enum PipelineError: LocalizedError {
     }
 }
 final class Renderer {
+    var portrait = Portrait()
     private let queue: MTLCommandQueue
     private let pipeline: MTLComputePipelineState
     private let context: CIContext
@@ -104,7 +107,8 @@ final class Renderer {
         return tex
     }
 
-    func render(_ src: CVPixelBuffer, _ g: Grade, _ r: Reading) throws -> CVPixelBuffer {
+    func render(_ src: CVPixelBuffer, _ g: Grade, _ r: Reading, live: Bool = false) throws -> CVPixelBuffer {
+        let mask = g.blurAmount > 0 ? portrait.mask(for: src, live: live) : nil
         let dst = try allocate("grade")
         let source = try texture(src, "source"), target = try texture(dst, "grade")
         guard let cmd = queue.makeCommandBuffer(), let pass = cmd.makeComputeCommandEncoder() else {
@@ -127,7 +131,11 @@ final class Renderer {
         pass.endEncoding()
         withExtendedLifetime((source, target)) { cmd.commit(); cmd.waitUntilCompleted() }
         if let error = cmd.error { throw error }
-        return dst
+        guard let mask else { return dst }
+        let output = try allocate("portrait")
+        let composed = portrait.composite(dst, mask: mask, amount: g.blurAmount)
+        context.render(composed, to: output, bounds: composed.extent, colorSpace: space)
+        return output
     }
 }
 

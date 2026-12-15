@@ -3,6 +3,12 @@ import AppKit
 import CoreImage
 import SystemExtensions
 
+private let runningVersion: String = {
+    let info = Bundle.main.infoDictionary
+    let version = info?["CFBundleShortVersionString"] as? String ?? "dev"
+    let build = info?["CFBundleVersion"] as? String ?? "local"
+    return "\(version) (build \(build))"
+}()
 private let studio = Studio()
 private let presets: [Grade] = [.natural, Grade(), .studio, .night]
 let activation = Activation()
@@ -14,9 +20,8 @@ public typealias FrameCallback =
 
 @_cdecl("luma_setup")
 public func setup(_ callback: @escaping FrameCallback) {
-    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
     let mode = CommandLine.arguments.contains("--snap") ? "snapshot" : "desktop"
-    Diagnostics.write("launch Luma \(version) \(mode) \(ProcessInfo.processInfo.operatingSystemVersionString)")
+    Diagnostics.write("launch Luma \(runningVersion) \(mode) \(ProcessInfo.processInfo.operatingSystemVersionString)")
     receive = callback
     _ = studio
     let args = CommandLine.arguments
@@ -76,17 +81,20 @@ private func cleanOutput() {
 
 @_cdecl("luma_state")
 public func snapshot() -> UnsafeMutablePointer<CChar>? {
+    var color = studio.grade
+    color.portrait = nil
     let r = studio.readout
     let values: [String: Any] = [
-        "capture": studio.captureSummary, "automatic": studio.automatic, "live": studio.live, "status": studio.status, "publish": studio.publish,
+        "version": runningVersion, "capture": studio.captureSummary, "automatic": studio.automatic, "live": studio.live, "status": studio.status, "publish": studio.publish,
         "hardware": studio.hardware, "adjusting": studio.adjusting, "deviceStatus": studio.deviceStatus,
         "savedExposure": studio.savedExposure != nil, "streamStatus": studio.streamStatus,
         "hot": studio.histogram.hot, "bins": studio.histogram.bins,
         "face": r.face != nil, "clipping": r.clipping, "luma": r.luma,
         "ev": studio.grade.adaptive ? r.ev : 0, "fps": studio.fps, "hasFrame": studio.result != nil,
         "bundled": activation.bundled, "activation": activation.message,
-        "preset": presets.firstIndex(of:studio.grade) ?? -1,
-        "grade": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(studio.grade))) ?? [:],
+        "preset": presets.firstIndex(of: color) ?? -1,
+        "grade": ((try? JSONSerialization.jsonObject(with: JSONEncoder().encode(studio.grade))) as? [String: Any] ?? [:])
+            .merging(["portrait": studio.grade.blurAmount]) { _, value in value },
     ]
     guard let data = try? JSONSerialization.data(withJSONObject: values) else { return nil }
     return strdup(String(decoding: data, as: UTF8.self))
@@ -112,7 +120,12 @@ public func command(_ raw: UnsafePointer<CChar>, _ value: Double) {
     case "publish": studio.publish = value != 0 && studio.live && studio.result != nil
     case "refresh", "hw.refresh": studio.refresh()
     case "preset":
-        if presets.indices.contains(Int(value)) { studio.grade = presets[Int(value)] }
+        if presets.indices.contains(Int(value)) {
+            var preset = presets[Int(value)]
+            preset.portrait = studio.grade.portrait
+            studio.grade = preset
+        }
+    case "grade.portrait": studio.grade.portrait = min(100, max(0, value))
     case "grade.adaptive": studio.grade.adaptive = value != 0
     case "grade.evenLight": studio.grade.evenLight = value != 0
     default:
@@ -200,6 +213,8 @@ private final class Menu: NSObject, NSMenuDelegate {
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        menu.addItem(withTitle: "Luma " + runningVersion, action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
         for (n, title) in ["Show Luma", studio.live ? "Stop Camera" : "Start Camera", "Clean Output", "Show Logs in Finder", "Quit Luma"]
             .enumerated()
         {
@@ -221,5 +236,6 @@ private final class Menu: NSObject, NSMenuDelegate {
 @_cdecl("luma_menu")
 public func installMenu(_ callback: @escaping @convention(c) (Int32) -> Void) {
     menu.install(callback)
+    studio.select(live: true)
 }
 func updateMenu() { menu.update() }
