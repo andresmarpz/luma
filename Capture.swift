@@ -391,10 +391,8 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         try device.lockForConfiguration()
         defer { device.unlockForConfiguration() }
 
+        // The Link's discrete 30 fps interval differs from 1/30. Let the driver negotiate it.
         device.activeFormat = choice.format
-        let duration = CMTime(value: 1, timescale: 30)
-        device.activeVideoMinFrameDuration = duration
-        device.activeVideoMaxFrameDuration = duration
     }
 
     private static func actualFormatDescription(device: AVCaptureDevice, fallbackFPS: Double) -> String {
