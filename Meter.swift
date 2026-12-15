@@ -33,6 +33,7 @@ final class Meter {
     private let clippingLargeStep = 0.08
 
     private static let midtoneLinear = srgbToLinear(0.55)
+    private static let sceneLinear = srgbToLinear(0.62)
     private static let highlightLinear = srgbToLinear(0.94)
     private static let minLinear = 1e-4
 
@@ -44,6 +45,9 @@ final class Meter {
     private var lastTime: Double?
     private var hasState = false
     private var smoothedEV = 0.0
+    private var sceneSlow = 0.0
+    private var faceSlow = 0.0
+    private let evDeadband = 0.08
     private var smoothedBalance = 0.0
     private var smoothedClipping = 0.0
     private var smoothedLuma = 0.0
@@ -119,7 +123,18 @@ final class Meter {
 
         let center =
             activeFace == nil ? stats.median : 0.65 * min(leftLuma, rightLuma) + 0.35 * max(leftLuma, rightLuma)
-        let targetEV = exposureTarget(median: center, p97: stats.p97)
+        let scene = sampleRegion(bytes, width: width, height: height, rowBytes: rowBytes,
+            region: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let faceEV = exposureTarget(median: center, p97: stats.p97)
+        // Upper quartile tracks walls and windows, not dark clothes or chairs.
+        let sceneEV = clamp(log2(Meter.sceneLinear / max(Meter.srgbToLinear(scene.p75), Meter.minLinear)), minEV, maxEV)
+        // Weight the room so the face does not look key-lit. Keep the face within 0.3 EV of its own target.
+        let dtFace = lastTime.map { max(0.0, time - $0) } ?? 0.0
+        // Brighten fast only for a scene-wide change, such as a cloud. Expressions move the face alone.
+        // Darken fast whenever the face gets much brighter, to protect highlights.
+        let sceneMoved = hasState && abs(sceneEV - sceneSlow) > 0.2
+        faceSlow = hasState ? faceSlow + (faceEV - faceSlow) * (1 - exp(-dtFace / (sceneMoved || faceEV < faceSlow - 0.12 ? 0.04 : 2.0))) : faceEV
+        let targetEV = clamp(0.65 * faceSlow + 0.35 * sceneEV, faceSlow - 0.3, min(faceSlow + 0.3, maxEV))
         let targetBalance = activeFace == nil ? 0 : balanceTarget(left: leftLuma, right: rightLuma)
         let targetClipping = stats.clipping
         let targetLuma = center
@@ -133,15 +148,21 @@ final class Meter {
 
         if !hasState {
             smoothedEV = targetEV
+            sceneSlow = sceneEV
             smoothedBalance = targetBalance
             smoothedClipping = targetClipping
             smoothedLuma = targetLuma
             hasState = true
         } else if dt > 0 {
-            smoothedEV = smooth(
-                smoothedEV, targetEV, dt: dt,
-                attack: targetEV < smoothedEV, largeStep: evLargeStep
-            )
+            sceneSlow += (sceneEV - sceneSlow) * (1 - exp(-dt / 3.0))
+            let fast = sceneMoved || targetEV < smoothedEV - evLargeStep
+            if fast || abs(targetEV - smoothedEV) > evDeadband {
+                smoothedEV = smooth(
+                    smoothedEV, targetEV, dt: dt,
+                    attack: targetEV < smoothedEV, largeStep: evLargeStep, fastAllowed: fast,
+                    minimumTau: fast ? 0 : 0.45
+                )
+            }
             smoothedBalance = smooth(
                 smoothedBalance, targetBalance, dt: dt,
                 attack: abs(targetBalance) > abs(smoothedBalance),
@@ -217,7 +238,7 @@ final class Meter {
         width: Int,
         height: Int,
         rowBytes: Int, region: CGRect
-    ) -> (median: Double, p97: Double, clipping: Double) {
+    ) -> (median: Double, p75: Double, p97: Double, clipping: Double) {
         let nx = min(gridColumns, width)
         let ny = min(gridRows, height)
         var samples = [Double]()
@@ -249,7 +270,7 @@ final class Meter {
         let median = percentile(samples, 0.50)
         let p97 = percentile(samples, 0.97)
         let clipping = samples.isEmpty ? 0.0 : Double(clipped) / Double(samples.count)
-        return (median, p97, clipping)
+        return (median, percentile(samples, 0.75), p97, clipping)
     }
 
     private func percentile(_ sorted: [Double], _ fraction: Double) -> Double {
@@ -266,15 +287,15 @@ final class Meter {
         let h = face.height
         let left = CGRect(
             x: face.minX + w * 0.24,
-            y: face.minY + h * 0.34,
+            y: face.minY + h * 0.42,
             width: w * 0.19,
-            height: h * 0.26
+            height: h * 0.24
         )
         let right = CGRect(
             x: face.minX + w * 0.57,
-            y: face.minY + h * 0.34,
+            y: face.minY + h * 0.42,
             width: w * 0.19,
-            height: h * 0.26
+            height: h * 0.24
         )
         return (left, right)
     }
@@ -313,9 +334,10 @@ final class Meter {
             }
         }
 
+        // Skin sits above beard and shadow pixels, which a smile pushes into the patch.
         samples.sort()
-        let low = samples.count / 4
-        let high = max(low + 1, samples.count - low)
+        let low = samples.count * 45 / 100
+        let high = max(low + 1, samples.count * 90 / 100)
         var sum = 0.0
         for index in low..<high {
             sum += samples[index]

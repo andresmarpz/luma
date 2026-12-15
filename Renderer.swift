@@ -83,6 +83,8 @@ final class Renderer {
             status = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limit, &pixel)
         }
         guard status == kCVReturnSuccess, let pixel else { throw PipelineError.buffer("Allocate " + role, status) }
+        // Recycled buffers can keep the camera's labels from an earlier frame.
+        CVBufferRemoveAllAttachments(pixel)
         CVBufferSetAttachment(pixel, kCVImageBufferCGColorSpaceKey, space, .shouldPropagate)
         return pixel
     }

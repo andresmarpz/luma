@@ -60,7 +60,7 @@ final class Portrait {
     }
 
     func composite(_ pixel: CVPixelBuffer, mask: CIImage, amount: Double) -> CIImage {
-        let image = CIImage(cvPixelBuffer: pixel)
+        let image = CIImage(cvPixelBuffer: pixel, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
         let bounds = image.extent
         let radius = amount * 0.14
         let matte = mask.transformed(by: .init(scaleX: bounds.width / mask.extent.width,

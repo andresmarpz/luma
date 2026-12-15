@@ -24,6 +24,11 @@ final class Engine {
     private var captureStatus = "Connected"
     private var rendered = 0
     private var lastSummary = 0.0
+    private var cameraTags: [CFString: CFTypeRef]?
+    private static let colorKeys = [
+        kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunctionKey, kCVImageBufferYCbCrMatrixKey,
+        kCVImageBufferGammaLevelKey, kCVImageBufferCGColorSpaceKey,
+    ]
     var scope: ((Int, Histogram) -> Void)?
     var output: ((Int, CVPixelBuffer, CVPixelBuffer, Reading, Double) -> Void)?
     var message: ((Int, String) -> Void)?
@@ -34,6 +39,7 @@ final class Engine {
             guard let self, self.gate.wait(timeout: .now()) == .success else { return }
             self.queue.async {
                 defer { self.gate.signal() }
+                if self.cameraTags == nil { self.cameraTags = Self.colorTags(of: pixel) }
                 // Meeting apps show Link pixels as sRGB. Its BT.709 tag would lift midtones here.
                 if self.active { self.draw(CIImage(cvPixelBuffer: pixel, options: [.colorSpace: Self.display]), time: time) }
             }
@@ -53,6 +59,15 @@ final class Engine {
         }
     }
 
+    private static func colorTags(of pixel: CVPixelBuffer) -> [CFString: CFTypeRef] {
+        var tags = [CFString: CFTypeRef]()
+        for key in colorKeys {
+            if let value = CVBufferCopyAttachment(pixel, key, nil) { tags[key] = value }
+        }
+        Diagnostics.write("camera color tags: " + tags.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ", "))
+        return tags
+    }
+
     func select(_ id: Int, live: Bool, image: CIImage? = nil) {
         queue.async {
             Diagnostics.write("session \(id): live=\(live) still=\(image != nil)")
@@ -64,6 +79,7 @@ final class Engine {
             self.active = live
             self.still = image
             self.meter = Meter()
+            self.cameraTags = nil
             self.renderer?.portrait = Portrait()
             self.count = 0
             self.lastScope = 0
@@ -98,6 +114,11 @@ final class Engine {
                 }
                 let reading = meter.measure(src, time: time)
                 let dst = try renderer.render(src, grade, reading, live: active)
+                // Label output like the Link so meeting apps convert both the same way.
+                if active, let cameraTags {
+                    for key in Self.colorKeys { CVBufferRemoveAttachment(dst, key) }
+                    for (key, value) in cameraTags { CVBufferSetAttachment(dst, key, value, .shouldPropagate) }
+                }
                 if active && broadcast { publisher.send(dst, time: time) }
                 if start == 0 { start = time }
                 count += 1
