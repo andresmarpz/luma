@@ -39,13 +39,13 @@ fn grade_default(key: &str) -> f64 {
     match key {
         "warmth" => 3.0,
         "contrast" => 4.0,
-        "highlights" => -4.0,
-        "shadows" => 10.0,
+        "highlights" => 4.0,
+        "shadows" => 8.0,
         "blacks" => -2.0,
         "vibrance" => 2.0,
         "detail" => 4.0,
-        "portrait" => 12.0,
-        "skin" => 35.0,
+        "portrait" => 18.0,
+        "skin" => 12.0,
         _ => 0.0,
     }
 }
@@ -105,7 +105,7 @@ fn profile_section(s: &State, k: &Kit) -> El {
     } else {
         PROFILE_HINTS[index].to_owned()
     };
-    let mut status = row().key("profile-status").w_full().center_y().gap(space::S2);
+    let mut status = row().key("profile-status").w_full().px(space::S2).center_y().gap(space::S2);
     status = status.child(
         text(detail)
             .key("profile-detail")
@@ -153,6 +153,8 @@ fn slider_cell(spec: &SliderSpec, value: f64, k: &Kit) -> El {
     col()
         .key(format!("cell-{field}"))
         .w_full()
+        .px(space::S2)
+        .py(space::S1)
         .gap(space::S1)
         .child(
             row()

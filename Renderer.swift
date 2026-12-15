@@ -9,16 +9,16 @@ struct Grade: Codable, Equatable {
     var warmth = 3.0
     var tint = 0.0
     var contrast = 4.0
-    var highlights = -4.0
-    var shadows = 10.0
+    var highlights = 4.0
+    var shadows = 8.0
     var blacks = -2.0
     var vibrance = 2.0
     var saturation = 0.0
     var detail = 4.0
-    var portrait: Double? = 12.0
-    var blurAmount: Double { portrait ?? 12.0 }
-    var skin: Double? = 35.0
-    var skinAmount: Double { skin ?? 35.0 }
+    var portrait: Double? = 18.0
+    var blurAmount: Double { portrait ?? 18.0 }
+    var skin: Double? = 12.0
+    var skinAmount: Double { skin ?? 12.0 }
 
     static let daylight = Grade()
     static let overcast = Grade(exposure: 0.2, shadows: 14)
