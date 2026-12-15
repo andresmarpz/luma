@@ -8,12 +8,12 @@ struct Grade: Codable, Equatable {
     var exposure = 0.0
     var warmth = 0.0
     var tint = 0.0
-    var contrast = 8.0
+    var contrast = 5.0
     var highlights = -12.0
     var shadows = 5.0
-    var blacks = -3.0
-    var vibrance = 18.0
-    var saturation = 5.0
+    var blacks = -1.5
+    var vibrance = 14.0
+    var saturation = 3.0
     var detail = 5.0
 
     static let natural = Grade(contrast: 0, highlights: 0, shadows: 0, blacks: 0,

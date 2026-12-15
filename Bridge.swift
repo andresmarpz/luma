@@ -1,0 +1,201 @@
+import AppKit
+import CoreImage
+import SystemExtensions
+
+private let studio = Studio()
+private let activation = Activation()
+private var preview: NSWindow?
+private var receive: FrameCallback?
+private var sequence: UInt64 = 0
+public typealias FrameCallback =
+    @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UInt64) -> Void
+
+@_cdecl("luma_setup")
+public func setup(_ callback: @escaping FrameCallback) {
+    receive = callback
+    _ = studio
+    let args = CommandLine.arguments
+    if args.contains("--snap"), let path = ProcessInfo.processInfo.environment["LUMA_PREVIEW"],
+        let image = CIImage(contentsOf: URL(fileURLWithPath: path)), let renderer = try? Renderer(),
+        let src = try? renderer.prepare(image)
+    {
+        let reading = Meter().measure(src, time: 1)
+        studio.readout = reading
+        studio.histogram = Histogram(src)
+        studio.source = src
+        studio.result = try? renderer.render(src, studio.grade, reading)
+        studio.status = "Still preview"
+        present(src, studio.result)
+    }
+}
+
+func present(_ a: CVPixelBuffer?, _ b: CVPixelBuffer?) {
+    sequence &+= 1
+    receive?(
+        a.map { Unmanaged.passUnretained($0).toOpaque() },
+        b.map { Unmanaged.passUnretained($0).toOpaque() }, sequence)
+    if let window = preview, window.isVisible {
+        window.contentView?.layer?.contents = b.flatMap(previewImage)
+    }
+}
+
+private func cleanOutput() {
+    if preview == nil {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 540),
+            styleMask: [.titled, .resizable, .closable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = "Luma Output"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.contentAspectRatio = NSSize(width: 16, height: 9)
+        window.backgroundColor = .black
+        window.contentView?.wantsLayer = true
+        window.contentView?.layer?.contentsGravity = .resizeAspect
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(button)?.isHidden = true
+        }
+        window.center()
+        preview = window
+    }
+    preview?.contentView?.layer?.contents = studio.result.flatMap(previewImage)
+    preview?.makeKeyAndOrderFront(nil)
+}
+
+@_cdecl("luma_state")
+public func snapshot() -> UnsafeMutablePointer<CChar>? {
+    let r = studio.readout
+    let values: [String: Any] = [
+        "automatic": studio.automatic, "live": studio.live, "status": studio.status, "publish": studio.publish,
+        "hardware": studio.hardware, "adjusting": studio.adjusting, "deviceStatus": studio.deviceStatus,
+        "savedExposure": studio.savedExposure != nil, "streamStatus": studio.streamStatus,
+        "hot": studio.histogram.hot, "bins": studio.histogram.bins,
+        "face": r.face != nil, "clipping": r.clipping, "luma": r.luma,
+        "ev": studio.grade.adaptive ? r.ev : 0, "fps": studio.fps, "hasFrame": studio.result != nil,
+        "bundled": activation.bundled, "activation": activation.message,
+        "grade": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(studio.grade))) ?? [:],
+    ]
+    guard let data = try? JSONSerialization.data(withJSONObject: values) else { return nil }
+    return strdup(String(decoding: data, as: UTF8.self))
+}
+
+@_cdecl("luma_free")
+public func releaseString(_ p: UnsafeMutablePointer<CChar>) { free(p) }
+
+private var adjustments: [String: DispatchWorkItem] = [:]
+@_cdecl("luma_command")
+public func command(_ raw: UnsafePointer<CChar>, _ value: Double) {
+    let key = String(cString: raw)
+    switch key {
+    case "automatic": studio.automatic = value != 0
+    case "live":
+        for work in adjustments.values { work.cancel() }
+        adjustments.removeAll()
+        studio.select(live: value != 0, send: value == 2)
+    case "photo": DispatchQueue.main.async { studio.loadImage() }
+    case "clean": DispatchQueue.main.async { cleanOutput() }
+    case "install": if activation.bundled { activation.install() }
+    case "publish": studio.publish = value != 0 && studio.live && studio.result != nil
+    case "refresh", "hw.refresh": studio.refresh()
+    case "preset":
+        let presets: [Grade] = [.natural, Grade(), .studio, .night]
+        if presets.indices.contains(Int(value)) { studio.grade = presets[Int(value)] }
+    case "grade.adaptive": studio.grade.adaptive = value != 0
+    case "grade.evenLight": studio.grade.evenLight = value != 0
+    default:
+        if key.hasPrefix("hw.") {
+            let control = String(key.dropFirst(3))
+            if ["mode", "iso", "shutter", "ev", "hdr", "daylight", "restore"].contains(control),
+                !studio.live || studio.result == nil
+            {
+                return
+            }
+            if ["restore", "iso", "shutter", "ev", "mode"].contains(control) { studio.automatic = false }
+            if control == "daylight" {
+                studio.automatic = true
+                studio.refresh("daylight")
+                return
+            }
+            adjustments[control]?.cancel()
+            let work = DispatchWorkItem { studio.refresh(control, Int(value.rounded())) }
+            adjustments[control] = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+        } else if key.hasPrefix("grade.") {
+            let paths: [String: WritableKeyPath<Grade, Double>] = [
+                "exposure": \.exposure, "warmth": \.warmth, "tint": \.tint, "contrast": \.contrast,
+                "highlights": \.highlights, "shadows": \.shadows, "blacks": \.blacks,
+                "vibrance": \.vibrance, "saturation": \.saturation, "detail": \.detail,
+            ]
+            if let path = paths[String(key.dropFirst(6))] { studio.grade[keyPath: path] = value }
+        }
+    }
+}
+final class Activation: NSObject, OSSystemExtensionRequestDelegate {
+    var message = ""
+    let id = "com.andresmarpz.Luma.Camera"
+    var bundled: Bool {
+        FileManager.default.fileExists(
+            atPath: Bundle.main.bundlePath + "/Contents/Library/SystemExtensions/\(id).systemextension")
+    }
+    func install() {
+        let request = OSSystemExtensionRequest.activationRequest(forExtensionWithIdentifier: id, queue: .main)
+        request.delegate = self
+        OSSystemExtensionManager.shared.submitRequest(request)
+    }
+    func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
+        message = "Allow Luma in System Settings → Login Items & Extensions."
+    }
+    func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        message = error.localizedDescription
+    }
+    func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result)
+    {
+        message = result == .completed ? "Activated" : "Restart to finish."
+    }
+    func request(
+        _ request: OSSystemExtensionRequest, actionForReplacingExtension existing: OSSystemExtensionProperties,
+        withExtension ext: OSSystemExtensionProperties
+    ) -> OSSystemExtensionRequest.ReplacementAction { .replace }
+}
+private let menu = Menu()
+private final class Menu: NSObject, NSMenuDelegate {
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private var callback: (@convention(c) (Int32) -> Void)?
+    func install(_ callback: @escaping @convention(c) (Int32) -> Void) {
+        self.callback = callback
+        let options = NSMenu()
+        options.delegate = self
+        item.menu = options
+        update()
+    }
+    func update() {
+        let symbol =
+            studio.publish ? "dot.radiowaves.left.and.right" : studio.live ? "camera.fill" : "camera.aperture"
+        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Luma")
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for (n, title) in ["Show Luma", studio.live ? "Stop Camera" : "Start Camera", "Clean Output", "Quit Luma"]
+            .enumerated()
+        {
+            let action = menu.addItem(withTitle: title, action: #selector(performAction(_:)), keyEquivalent: "")
+            action.tag = n
+            action.target = self
+        }
+    }
+    @objc private func performAction(_ item: NSMenuItem) {
+        switch item.tag {
+        case 1: studio.select(live: !studio.live)
+        case 2: cleanOutput()
+        default: callback?(Int32(item.tag))
+        }
+    }
+}
+
+@_cdecl("luma_menu")
+public func installMenu(_ callback: @escaping @convention(c) (Int32) -> Void) {
+    menu.install(callback)
+}
+func updateMenu() { menu.update() }

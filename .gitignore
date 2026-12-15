@@ -2,3 +2,4 @@
 .DS_Store
 *.provisionprofile
 *.p12
+target/

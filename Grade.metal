@@ -18,6 +18,8 @@ kernel void grade(texture2d<float, access::sample> src [[texture(0)]],
     float2 pos = (at/float2(src.get_width(),src.get_height()) - float2(p[2],p[3])) /
                  max(float2(p[4],p[5]), float2(.1));
     float local = -p[1]*tanh(pos.x*5.)*exp(-1.7*dot(pos,pos));
+    // Avoid turning already clipped highlights gray when the window is very bright.
+    local *= 1.-.72*smoothstep(.85,1.,luma(rgb));
     float3 gains = exp2(float3(p[6]+p[7]*.4, -p[7]*.6, -p[6]+p[7]*.4));
     float3 c = decode(rgb)*gains*exp2(p[0]+local);
     // Roll the brightest channel off together with its neighbors to preserve hue.
