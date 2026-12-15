@@ -134,7 +134,7 @@ final class Meter {
         // Darken fast whenever the face gets much brighter, to protect highlights.
         let sceneMoved = hasState && abs(sceneEV - sceneSlow) > 0.2
         faceSlow = hasState ? faceSlow + (faceEV - faceSlow) * (1 - exp(-dtFace / (sceneMoved || faceEV < faceSlow - 0.12 ? 0.04 : 2.0))) : faceEV
-        let targetEV = clamp(0.65 * faceSlow + 0.35 * sceneEV, faceSlow - 0.3, min(faceSlow + 0.3, maxEV))
+        let targetEV = clamp(0.5 * faceSlow + 0.5 * sceneEV, faceSlow - 0.3, min(faceSlow + 0.3, maxEV))
         let targetBalance = activeFace == nil ? 0 : balanceTarget(left: leftLuma, right: rightLuma)
         let targetClipping = stats.clipping
         let targetLuma = center

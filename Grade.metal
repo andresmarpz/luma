@@ -17,7 +17,8 @@ kernel void grade(texture2d<float, access::sample> src [[texture(0)]],
     float3 rgb = src.sample(s,at).rgb;
     float2 pos = (at/float2(src.get_width(),src.get_height()) - float2(p[2],p[3])) /
                  max(float2(p[4],p[5]), float2(.1));
-    float local = -p[1]*tanh(pos.x*5.)*exp(-1.7*dot(pos,pos));
+    float faceWeight = exp(-1.7*dot(pos,pos));
+    float local = -p[1]*tanh(pos.x*5.)*faceWeight;
     // Avoid turning already clipped highlights gray when the window is very bright.
     local *= 1.-.72*smoothstep(.85,1.,luma(rgb));
     float3 gains = exp2(float3(p[6]+p[7]*.4, -p[7]*.6, -p[6]+p[7]*.4));
@@ -32,7 +33,8 @@ kernel void grade(texture2d<float, access::sample> src [[texture(0)]],
     c = encode(c);
     float y = luma(c);
     float t = y + p[8]*(y-.45)*1.4;
-    t += p[9]*smoothstep(.48,1.,y)*.42 + p[10]*y*3.*(1.-smoothstep(.1,.65,y));
+    t += p[9]*smoothstep(.48,1.,y)*.42 + p[10]*y*3.*(1.-smoothstep(.1,.65,y))*(1.-.75*faceWeight);
+    // Shadow lift fills the room but keeps the face's natural modeling.
     t += p[11]*(1.-smoothstep(.08,.52,y));
     if (p[14] > 0.) {
         float3 blur = (src.sample(s,at,int2(1,0)).rgb+src.sample(s,at,int2(-1,0)).rgb+

@@ -25,6 +25,7 @@ final class Engine {
     private var rendered = 0
     private var lastSummary = 0.0
     private var cameraTags: [CFString: CFTypeRef]?
+    private var lastCaptureCheck = 0.0
     private static let colorKeys = [
         kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunctionKey, kCVImageBufferYCbCrMatrixKey,
         kCVImageBufferGammaLevelKey, kCVImageBufferCGColorSpaceKey,
@@ -57,6 +58,21 @@ final class Engine {
             Diagnostics.write("output: " + text)
             self?.stream?(text)
         }
+    }
+
+    // Touch ~/Library/Application Support/Luma/capture to save the next source and output frames for tuning.
+    private func saveRequestedFrames(_ source: CVPixelBuffer, _ output: CVPixelBuffer) {
+        let folder = TuningFile.location.deletingLastPathComponent()
+        let request = folder.appendingPathComponent("capture")
+        guard FileManager.default.fileExists(atPath: request.path) else { return }
+        try? FileManager.default.removeItem(at: request)
+        for (name, pixel) in [("source", source), ("output", output)] {
+            guard let image = previewImage(pixel),
+                let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+            else { continue }
+            try? png.write(to: folder.appendingPathComponent("\(name).png"))
+        }
+        Diagnostics.write("saved tuning frames")
     }
 
     private static func colorTags(of pixel: CVPixelBuffer) -> [CFString: CFTypeRef] {
@@ -137,6 +153,10 @@ final class Engine {
                     if active { Diagnostics.write(capture.summary) }
                     Diagnostics.write("render input=\(Int(image.extent.width))x\(Int(image.extent.height)) output=\(CVPixelBufferGetWidth(dst))x\(CVPixelBufferGetHeight(dst)) frames=\(rendered) fps=\(Int(fps.rounded())) publishing=\(broadcast)")
                     lastSummary = time
+                }
+                if active, time - lastCaptureCheck >= 1 {
+                    lastCaptureCheck = time
+                    saveRequestedFrames(src, dst)
                 }
                 output?(generation, src, dst, reading, fps)
             } catch {

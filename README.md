@@ -13,6 +13,9 @@ A Rune Kit desktop app with a Swift camera engine for the Insta360 Link 2C. It r
 
 ## Live tuning
 
+To share a live frame for tuning, run `touch ~/Library/Application\ Support/Luma/capture`. Within a second Luma saves `source.png` and `output.png` in that folder.
+
+
 Edit `~/Library/Application Support/Luma/settings.json` and save. Luma checks the file every half second, so in-place saves and atomic replacement both apply. Invalid values leave the last valid profile active. Grade and Automatic changes in the app also update this file. In Automatic, changing `mainsHz`, `shutter` (denominator) or `initialISO` reapplies the hardware profile on the next available frame. Changing only the grade leaves the current ISO alone.
 
 The footer measures the incoming frame dimensions and cadence after startup and flags input below 4K. Luma uses Lanczos downsampling to produce 1920 × 1080 SDR before grading. The render counter measures completed frames. Zoom can reduce resolution independently; check the sending resolution in Zoom's video statistics.
