@@ -166,7 +166,14 @@ final class Studio {
         engine.stream = { [weak self] text in
             DispatchQueue.main.async { self?.streamStatus = text }
         }
-        refresh()
+        if CommandLine.arguments.contains("--snap") {
+            do {
+                hardware = try camera.read()
+                deviceStatus = "Link 2C  ·  USB"
+            } catch { deviceStatus = error.localizedDescription }
+        } else {
+            refresh()
+        }
     }
 
     func select(live: Bool, image: CIImage? = nil, send: Bool = false) {
@@ -234,20 +241,21 @@ final class Studio {
             pendingDirection = direction
             pendingSince = now
         }
-        guard direction != 0, now - lastTrim > 0.65,
-            now - pendingSince > (direction < 0 ? 0.16 : 0.45)
+        let severe = reading.clipping > 0.15
+        guard direction != 0, now - lastTrim > (severe ? 0.4 : 0.65),
+            now - pendingSince > (severe ? 0.1 : direction < 0 ? 0.16 : 0.45)
         else { return }
         if savedExposure == nil { savedExposure = hardware }
         if mode == 1, let iso = hardware["iso"] {
             let stops = [100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600]
             let options = stops.filter { direction > 0 ? $0 > iso : $0 < iso }
-            let step = reading.clipping > 0.15 || abs(reading.ev) > 0.85 ? 2 : 1
+            let step = severe ? 3 : abs(reading.ev) > 0.85 ? 2 : 1
             guard !options.isEmpty else { return }
             let index = direction > 0 ? min(step, options.count) - 1 : max(0, options.count - step)
             lastTrim = now
             refresh("iso", options[index])
         } else if mode == 2, let bias = hardware["ev"] {
-            let next = max(-150, min(20, bias + direction * 20))
+            let next = max(-150, min(20, bias + direction * (severe ? 60 : 20)))
             if next != bias {
                 lastTrim = now
                 refresh("ev", next)

@@ -3,6 +3,7 @@ import CoreImage
 import SystemExtensions
 
 private let studio = Studio()
+private let presets: [Grade] = [.natural, Grade(), .studio, .night]
 private let activation = Activation()
 private var preview: NSWindow?
 private var receive: FrameCallback?
@@ -75,6 +76,7 @@ public func snapshot() -> UnsafeMutablePointer<CChar>? {
         "face": r.face != nil, "clipping": r.clipping, "luma": r.luma,
         "ev": studio.grade.adaptive ? r.ev : 0, "fps": studio.fps, "hasFrame": studio.result != nil,
         "bundled": activation.bundled, "activation": activation.message,
+        "preset": presets.firstIndex(of:studio.grade) ?? -1,
         "grade": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(studio.grade))) ?? [:],
     ]
     guard let data = try? JSONSerialization.data(withJSONObject: values) else { return nil }
@@ -88,6 +90,7 @@ private var adjustments: [String: DispatchWorkItem] = [:]
 @_cdecl("luma_command")
 public func command(_ raw: UnsafePointer<CChar>, _ value: Double) {
     let key = String(cString: raw)
+    if CommandLine.arguments.contains("--snap") { return }
     switch key {
     case "automatic": studio.automatic = value != 0
     case "live":
@@ -100,7 +103,6 @@ public func command(_ raw: UnsafePointer<CChar>, _ value: Double) {
     case "publish": studio.publish = value != 0 && studio.live && studio.result != nil
     case "refresh", "hw.refresh": studio.refresh()
     case "preset":
-        let presets: [Grade] = [.natural, Grade(), .studio, .night]
         if presets.indices.contains(Int(value)) { studio.grade = presets[Int(value)] }
     case "grade.adaptive": studio.grade.adaptive = value != 0
     case "grade.evenLight": studio.grade.evenLight = value != 0
