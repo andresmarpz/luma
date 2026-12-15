@@ -20,14 +20,14 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
         let sourceSource = CameraSourceStreamSource(queue: queue)
         let sinkSource = CameraSinkStreamSource(queue: queue)
         let source = CMIOExtensionStream(
-            localizedName: "Luma Camera Video",
+            localizedName: "Luma Virtual Camera Video",
             streamID: LumaCamera.sourceStreamUUID,
             direction: .source,
             clockType: .hostTime,
             source: sourceSource
         )
         let sink = CMIOExtensionStream(
-            localizedName: "Luma Camera Sink",
+            localizedName: "Luma Virtual Camera Sink",
             streamID: LumaCamera.sinkStreamUUID,
             direction: .sink,
             clockType: .hostTime,

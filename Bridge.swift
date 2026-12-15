@@ -1,10 +1,11 @@
+import AVFoundation
 import AppKit
 import CoreImage
 import SystemExtensions
 
 private let studio = Studio()
 private let presets: [Grade] = [.natural, Grade(), .studio, .night]
-private let activation = Activation()
+let activation = Activation()
 private var preview: NSWindow?
 private var receive: FrameCallback?
 private var sequence: UInt64 = 0
@@ -144,7 +145,17 @@ final class Activation: NSObject, OSSystemExtensionRequestDelegate {
         FileManager.default.fileExists(
             atPath: Bundle.main.bundlePath + "/Contents/Library/SystemExtensions/\(id).systemextension")
     }
+    private var pending = false
+
+    func installIfNeeded() {
+        guard bundled, AVCaptureDevice(uniqueID: Publisher.nativeUID) == nil else { return }
+        install()
+    }
+
     func install() {
+        guard !pending else { return }
+        pending = true
+        message = "Setting up Luma Virtual Camera…"
         let request = OSSystemExtensionRequest.activationRequest(forExtensionWithIdentifier: id, queue: .main)
         request.delegate = self
         OSSystemExtensionManager.shared.submitRequest(request)
@@ -153,10 +164,12 @@ final class Activation: NSObject, OSSystemExtensionRequestDelegate {
         message = "Allow Luma in System Settings → Login Items & Extensions."
     }
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        pending = false
         message = error.localizedDescription
     }
     func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result)
     {
+        pending = false
         message = result == .completed ? "Activated" : "Restart to finish."
     }
     func request(

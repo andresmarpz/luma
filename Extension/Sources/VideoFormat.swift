@@ -3,7 +3,7 @@ import CoreMedia
 import CoreMediaIO
 
 enum LumaCamera {
-    static let deviceName = "Luma Camera"
+    static let deviceName = "Luma Virtual Camera"
     static let deviceUUID = UUID(uuidString: "6EAD27E7-91D3-4A10-8DB1-6B835214AB88")!
     static let sourceStreamUUID = UUID(uuidString: "6EAD27E8-91D3-4A10-8DB1-6B835214AB88")!
     static let sinkStreamUUID = UUID(uuidString: "6EAD27E9-91D3-4A10-8DB1-6B835214AB88")!

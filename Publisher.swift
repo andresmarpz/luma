@@ -5,12 +5,13 @@ import Foundation
 
 // Called only on the serial render queue.
 final class Publisher {
+    static let nativeUID = "6EAD27E7-91D3-4A10-8DB1-6B835214AB88"
     private static let deviceUID: String = {
         let path =
             Bundle.main.bundlePath
             + "/Contents/Library/SystemExtensions/com.andresmarpz.Luma.Camera.systemextension"
         return FileManager.default.fileExists(atPath: path)
-            ? "6EAD27E7-91D3-4A10-8DB1-6B835214AB88" : "7626645E-4425-469E-9D8B-97E0FA59AC75"
+            ? nativeUID : "7626645E-4425-469E-9D8B-97E0FA59AC75"
     }()
     private static let width = 1920
     private static let height = 1080

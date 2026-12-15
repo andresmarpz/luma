@@ -12,7 +12,9 @@ A Rune Kit desktop app with a Swift camera engine for the Insta360 Link 2C. It r
 
 ## Meetings
 
-The local build uses the signed OBS Studio camera extension. Start Virtual Camera once in OBS. Approve the extension under System Settings → General → Login Items & Extensions → Camera Extensions. Stop the virtual camera in OBS and quit OBS. Click **Start & send** in Luma. Select **OBS Virtual Camera** in the meeting app. Sending is off on every launch.
+In the signed build, click **Start & send**. Approve the camera extension in System Settings when prompted, then select **Luma Virtual Camera** in Zoom. Luma retries the connection while sending is enabled.
+
+The unsigned build uses the signed OBS Studio camera extension. Start Virtual Camera once in OBS. Approve the extension under System Settings → General → Login Items & Extensions → Camera Extensions. Stop the virtual camera in OBS and quit OBS. Click **Start & send** in Luma. Select **OBS Virtual Camera** in the meeting app. Sending is off on every launch.
 
 If direct publishing fails, turn sending off, open **Clean output**, capture the **Luma Output** window in OBS as a macOS Screen Capture source in Window mode and start OBS Virtual Camera. Keep the output window visible. OBS may request screen recording access for this fallback.
 
@@ -20,7 +22,7 @@ If direct publishing fails, turn sending off, open **Clean output**, capture the
 
 Apple Silicon, macOS 15+, Rust, Command Line Tools and Homebrew `libusb`. Run `./build.sh install` to build and install in `~/Applications`. The local build uses ad hoc signing. macOS may ask for camera access again after a rebuild.
 
-The optional Luma Camera system extension needs an Apple signing identity, matching app and camera profiles and system extension approval. Set `SIGN_IDENTITY`, `TEAM_ID`, `APP_PROFILE` and `CAMERA_PROFILE` for a signed build installed in `/Applications`. Use a clean build directory when switching signing modes.
+The optional Luma Virtual Camera system extension needs an Apple signing identity, matching app and camera profiles and system extension approval. Set `SIGN_IDENTITY`, `TEAM_ID`, `APP_PROFILE` and `CAMERA_PROFILE` for a signed build installed in `/Applications`. Use a clean build directory when switching signing modes.
 
 ## Camera protocol
 

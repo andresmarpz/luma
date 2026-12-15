@@ -798,7 +798,7 @@ fn output_tab(s: &crate::State, k: &Kit) -> Vec<El> {
     let mut camera = Vec::new();
     if bundled {
         camera.push(
-            Button::new("Install Luma Camera")
+            Button::new("Install Luma Virtual Camera")
                 .variant(ButtonVariant::Neutral)
                 .control_size(ControlSize::Regular)
                 .on_press(|s: &mut crate::State| s.command("install", 1.0))
@@ -819,7 +819,7 @@ fn output_tab(s: &crate::State, k: &Kit) -> Vec<El> {
             "Turn on sending here and choose OBS Virtual Camera in your meeting.",
         ));
     }
-    let send_label = if bundled { "Send to Luma Camera" } else { "Send to OBS Virtual Camera" };
+    let send_label = if bundled { "Send to Luma Virtual Camera" } else { "Send to OBS Virtual Camera" };
     camera.push(toggle_row(k, "output-publish", send_label, publish, !ready, |s| toggle_publish(s)));
     if publish {
         let status = if stream.is_empty() { "Sending to virtual camera" } else { stream };

@@ -150,6 +150,7 @@ final class Studio {
     var publish = false {
         didSet {
             updateMenu()
+            if publish && !oldValue { activation.installIfNeeded() }
             streamStatus = ""
             engine.update(grade, publish: publish)
         }
