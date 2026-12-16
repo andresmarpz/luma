@@ -5,8 +5,8 @@
 extension_id=com.andresmarpz.Luma.Camera
 extension="$contents/Library/SystemExtensions/$extension_id.systemextension"
 mkdir -p "$extension/Contents/MacOS"
-swiftc -swift-version 5 -target arm64-apple-macos15.0 -O Extension/Sources/*.swift -o "$extension/Contents/MacOS/LumaCamera"
-sed 's/$(TeamIdentifierPrefix)/'"$TEAM_ID"'./g' Extension/Info.plist > "$extension/Contents/Info.plist"
+swiftc -swift-version 5 -target arm64-apple-macos15.0 -O extension/Sources/*.swift -o "$extension/Contents/MacOS/LumaCamera"
+sed 's/$(TeamIdentifierPrefix)/'"$TEAM_ID"'./g' extension/Info.plist > "$extension/Contents/Info.plist"
 plutil -replace CFBundleExecutable -string LumaCamera "$extension/Contents/Info.plist"
 cp "$CAMERA_PROFILE" "$extension/Contents/embedded.provisionprofile"
 cp "$APP_PROFILE" "$contents/embedded.provisionprofile"
@@ -20,7 +20,7 @@ cat >.build/host.entitlements <<EOF
 <key>com.apple.security.application-groups</key><array><string>$TEAM_ID.com.andresmarpz.Luma</string></array>
 </dict></plist>
 EOF
-sed 's/$(TeamIdentifierPrefix)/'"$TEAM_ID"'./g' Extension/LumaCameraExtension.entitlements > .build/extension.entitlements
+sed 's/$(TeamIdentifierPrefix)/'"$TEAM_ID"'./g' extension/LumaCameraExtension.entitlements > .build/extension.entitlements
 plutil -insert com.apple.application-identifier -string "$TEAM_ID.$extension_id" .build/extension.entitlements
 plutil -insert com.apple.developer.team-identifier -string "$TEAM_ID" .build/extension.entitlements
 codesign -f -s "$identity" --options runtime --entitlements .build/extension.entitlements "$extension"

@@ -3,6 +3,8 @@ name = "luma"
 version = "0.2.0"
 edition = "2024"
 publish = false
+build = "scripts/build.rs"
+license = "MIT"
 
 [workspace]
 

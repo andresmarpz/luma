@@ -20,6 +20,7 @@ private let snapLive = ProcessInfo.processInfo.environment["LUMA_SNAP_LIVE"] == 
 private var virtualCameraInstalled = false
 
 private func refreshSystemState() {
+    guard !isSnap else { return }
     virtualCameraInstalled = Publisher.installed
     LoginItem.refresh()
 }
@@ -28,12 +29,11 @@ public typealias FrameCallback =
 
 @_cdecl("luma_setup")
 public func setup(_ callback: @escaping FrameCallback) {
-    let mode = isSnap ? "snapshot" : "desktop"
-    Diagnostics.write("launch Luma \(runningVersion) \(mode) \(ProcessInfo.processInfo.operatingSystemVersionString)")
     receive = callback
     _ = studio
-    refreshSystemState()
     if !isSnap {
+        Diagnostics.write("launch Luma \(runningVersion) desktop \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        refreshSystemState()
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { _ in refreshSystemState() }

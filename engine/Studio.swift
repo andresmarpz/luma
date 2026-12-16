@@ -307,11 +307,7 @@ final class Studio {
         engine.stream = { [weak self] text in
             DispatchQueue.main.async { self?.streamStatus = text }
         }
-        if CommandLine.arguments.contains("--snap") {
-            hardware = (try? camera.read()) ?? [:]
-        } else {
-            refresh()
-        }
+        refresh()
     }
 
     func select(live: Bool, image: CIImage? = nil) {
@@ -442,6 +438,7 @@ final class Studio {
     }
 
     func refresh(_ key: String? = nil, _ value: Int = 0) {
+        guard !CommandLine.arguments.contains("--snap") else { return }
         if key != nil { writes += 1 }
         let profile = settings?.current
         usb.async {

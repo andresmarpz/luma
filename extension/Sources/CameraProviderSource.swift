@@ -7,7 +7,7 @@ final class CameraProviderSource: NSObject, CMIOExtensionProviderSource {
 
     private let propertyStates: [CMIOExtensionProperty: CMIOExtensionPropertyState<AnyObject>] = [
         .providerName: LumaVideoFormat.propertyState(LumaCamera.deviceName as NSString),
-        .providerManufacturer: LumaVideoFormat.propertyState("Andres" as NSString)
+        .providerManufacturer: LumaVideoFormat.propertyState("Luma" as NSString)
     ]
 
     func install(provider: CMIOExtensionProvider) {

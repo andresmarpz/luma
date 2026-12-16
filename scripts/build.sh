@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 mkdir -p .build
 app=".build/Luma.app"
 contents="$app/Contents"
@@ -8,13 +8,13 @@ identity=${SIGN_IDENTITY:--}
 usb="$(brew --prefix libusb)"
 mkdir -p "$contents"/{MacOS,Resources,Frameworks}
 swiftc -swift-version 5 -target arm64-apple-macos15.0 -O -emit-library -module-name LumaCore \
-    -Xlinker -install_name -Xlinker @rpath/libLumaCore.dylib *.swift -o .build/libLumaCore.dylib
+    -Xlinker -install_name -Xlinker @rpath/libLumaCore.dylib engine/*.swift -o .build/libLumaCore.dylib
 cargo build --release --locked
 cp target/release/luma "$contents/MacOS/Luma"
 cp .build/libLumaCore.dylib "$contents/Frameworks/"
 codesign -f -s "$identity" "$contents/Frameworks/libLumaCore.dylib"
-cp Grade.metal "$contents/Resources/"
-cp Info.plist "$contents/"
+cp engine/Grade.metal "$contents/Resources/"
+cp src/Info.plist "$contents/"
 install -m 755 "$usb/lib/libusb-1.0.dylib" "$contents/Frameworks/libusb-1.0.dylib"
 install -m 644 "$usb/COPYING" "$contents/Resources/libusb-COPYING"
 codesign -f -s "$identity" "$contents/Frameworks/libusb-1.0.dylib"
