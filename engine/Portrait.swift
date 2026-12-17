@@ -6,7 +6,7 @@ final class Portrait {
     private let queue = DispatchQueue(label: "Luma.portrait", qos: .userInitiated)
     private let lock = NSLock()
     private var busy = false
-    private var latest: (image: CIImage, time: Double)?
+    private var latest: (image: CIImage, buffer: CVPixelBuffer, time: Double)?
     private var lastError = -Double.infinity
     private let request: VNGeneratePersonSegmentationRequest = {
         let request = VNGeneratePersonSegmentationRequest()
@@ -15,7 +15,7 @@ final class Portrait {
         return request
     }()
 
-    func mask(for pixel: CVPixelBuffer, live: Bool) -> CIImage? {
+    func mask(for pixel: CVPixelBuffer, live: Bool) -> (image: CIImage, buffer: CVPixelBuffer)? {
         if !live { return queue.sync { detect(pixel) } }
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
@@ -25,16 +25,16 @@ final class Portrait {
             queue.async {
                 let mask = autoreleasepool { self.detect(pixel) }
                 self.lock.lock()
-                self.latest = mask.map { ($0, now) }
+                self.latest = mask.map { ($0.image, $0.buffer, now) }
                 self.busy = false
                 self.lock.unlock()
             }
         }
         guard let latest, now - latest.time < 0.12 else { return nil }
-        return latest.image
+        return (latest.image, latest.buffer)
     }
 
-    private func detect(_ pixel: CVPixelBuffer) -> CIImage? {
+    private func detect(_ pixel: CVPixelBuffer) -> (image: CIImage, buffer: CVPixelBuffer)? {
         do {
             try VNImageRequestHandler(cvPixelBuffer: pixel, orientation: .up).perform([request])
             guard let buffer = request.results?.first?.pixelBuffer,
@@ -48,7 +48,7 @@ final class Portrait {
                 for x in stride(from: 0, to: w, by: 8) where bytes[y * row + x] > 180 { hits += 1 }
             }
             guard hits > w * h / 6400 else { return nil }
-            return CIImage(cvPixelBuffer: buffer, options: [.colorSpace: NSNull()])
+            return (CIImage(cvPixelBuffer: buffer, options: [.colorSpace: NSNull()]), buffer)
         } catch {
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastError > 30 {
