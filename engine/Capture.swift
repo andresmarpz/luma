@@ -9,6 +9,7 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private static let maxWidth: Int32 = 3840
     private static let maxHeight: Int32 = 2160
     private static let preferredFPS = 30.0
+    private static let restartDelays: [TimeInterval] = [5, 20, 60]
 
     private let sessionQueue = DispatchQueue(label: "com.luma.capture.session", qos: .userInitiated)
     private let frameQueue = DispatchQueue(label: "com.luma.capture.frames", qos: .userInitiated)
@@ -38,6 +39,11 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var activeSession: AVCaptureSession?
     private var activeOutput: AVCaptureVideoDataOutput?
     private var activeDevice: AVCaptureDevice?
+    private var activeChoice: FormatChoice?
+    private var lockedDevice: AVCaptureDevice?
+    private var reassertTried = false
+    private var restartCount = 0
+    private var stayingLogged = false
     private var retryToken: UInt64 = 0
 
     var onFrame: ((CVPixelBuffer, Double) -> Void)? {
@@ -105,6 +111,8 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         sessionQueue.async { [weak self] in
             guard let self else { return }
             self.desiredRunning = true
+            self.restartCount = 0
+            self.stayingLogged = false
             self.ensureRunning()
         }
     }
@@ -268,6 +276,8 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         activeSession = session
         activeOutput = output
         activeDevice = device
+        activeChoice = choice
+        reassertTried = false
         stateLock.lock()
         frameOutput = output
         acceptsFrames = false
@@ -275,6 +285,7 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         stateLock.unlock()
 
         session.startRunning()
+        lockedDevice?.activeFormat = choice.format
 
         guard desiredRunning, session.isRunning else {
             teardownInternal()
@@ -289,9 +300,13 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         stateLock.unlock()
 
         emit("Insta360 Link 2C ready: requesting \(choice.width)x\(choice.height) at 30 fps")
+        if !stayingLogged {
+            scheduleWatchdog(after: 4.0)
+        }
     }
 
     private func teardownInternal() {
+        cancelRetry()
         stateLock.lock()
         acceptsFrames = false
         frameOutput = nil
@@ -315,9 +330,16 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             session.commitConfiguration()
         }
 
+        if let device = lockedDevice {
+            device.unlockForConfiguration()
+            lockedDevice = nil
+        }
+
         activeSession = nil
         activeOutput = nil
         activeDevice = nil
+        activeChoice = nil
+        reassertTried = false
     }
 
     private func cancelRetry() {
@@ -332,6 +354,55 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             guard let self, token == self.retryToken, self.desiredRunning, self.activeSession == nil else { return }
             self.ensureRunning()
         }
+    }
+
+    private func scheduleWatchdog(after delay: TimeInterval) {
+        guard desiredRunning else { return }
+        cancelRetry()
+        let token = retryToken
+        sessionQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, token == self.retryToken, self.desiredRunning, self.activeSession != nil else { return }
+            self.checkCapture()
+        }
+    }
+
+    private func checkCapture() {
+        guard let choice = activeChoice, let device = activeDevice else { return }
+        stateLock.lock()
+        let width = measuredWidth, height = measuredHeight, fps = measuredFPS
+        stateLock.unlock()
+
+        guard width < choice.width || height < choice.height || fps < 27 else {
+            reassertTried = false
+            restartCount = 0
+            stayingLogged = false
+            return
+        }
+
+        let active = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+        let minDuration = device.activeVideoMinFrameDuration.seconds
+        let activeFPS = minDuration > 0 ? 1 / minDuration : 0
+        Diagnostics.write("capture: got \(width)x\(height) at \(String(format: "%.1f", fps)) fps, wanted \(choice.width)x\(choice.height) at 30; active format \(active.width)x\(active.height) at \(String(format: "%.1f", activeFPS)) fps, in use by another app: \(device.isInUseByAnotherApplication)")
+
+        if !reassertTried {
+            reassertTried = true
+            lockedDevice?.activeFormat = choice.format
+            scheduleWatchdog(after: 3.0)
+            return
+        }
+
+        guard restartCount < Self.restartDelays.count else {
+            if !stayingLogged {
+                stayingLogged = true
+                Diagnostics.write("capture: staying at \(width)x\(height)")
+            }
+            return
+        }
+
+        let delay = Self.restartDelays[restartCount]
+        restartCount += 1
+        teardownInternal()
+        scheduleRetry(after: delay)
     }
 
     // MARK: - Device and format selection
@@ -417,8 +488,8 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     private func configureDevice(_ device: AVCaptureDevice, choice: FormatChoice) throws {
         try device.lockForConfiguration()
-        defer { device.unlockForConfiguration() }
-
+        // Keep the lock while the session runs so other apps cannot change the format.
+        lockedDevice = device
         // The Link's discrete 30 fps interval differs from 1/30. Let the driver negotiate it.
         device.activeFormat = choice.format
     }
