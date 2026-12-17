@@ -24,7 +24,7 @@ for size in [16,32,128,256,512] {
             t.rotate(byDegrees: CGFloat(60*i))
             t.translate(x: -512,y: -512)
             blade.transform(using: t)
-            NSColor(calibratedHue: 0.43, saturation: 0.40, brightness: 0.98-CGFloat(i)*0.083, alpha: 1).setFill()
+            NSColor(calibratedWhite: 0.98-CGFloat(i)*0.083, alpha: 1).setFill()
             blade.fill()
         }
         NSGraphicsContext.current = nil
