@@ -113,10 +113,12 @@ final class Renderer {
     private var dummyLight: MTLTexture?
     private var history: CVPixelBuffer?
 
+    // LUMA_RESOURCES points tools such as replay at the shaders in the source tree.
     static func resource(_ name: String, _ ext: String) -> URL? {
-        if let url = Bundle.main.url(forResource: name, withExtension: ext) { return url }
-        guard let folder = ProcessInfo.processInfo.environment["LUMA_RESOURCES"] else { return nil }
-        return URL(fileURLWithPath: folder).appendingPathComponent("\(name).\(ext)")
+        if let folder = ProcessInfo.processInfo.environment["LUMA_RESOURCES"] {
+            return URL(fileURLWithPath: folder).appendingPathComponent("\(name).\(ext)")
+        }
+        return Bundle.main.url(forResource: name, withExtension: ext)
     }
 
     init() throws {
