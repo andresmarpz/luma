@@ -22,6 +22,13 @@ final class Meter {
     private let fallbackFace = CGRect(x: 0.35, y: 0.26, width: 0.30, height: 0.48)
     private let faceInterval = 0.35
     private let faceGrace = 1.0
+    // Meter only a face seen in the last detection or two. A stale box may cover a hand.
+    private let faceFresh = 0.5
+    // Hold exposure this long without a face, so a hand over the lens or a look away changes nothing.
+    private let faceHold = 3.0
+    // Past these angles one cheek turns away from the camera and the side balance reads wrong.
+    private let maxYaw = 0.3
+    private let maxPitch = 0.35
     private let faceTau = 0.16
 
     // Exposure follows the face and the room slowly and evenly in both directions,
@@ -68,6 +75,7 @@ final class Meter {
     private var faceLastSeen: Double?
     private var faceLastUpdate: Double?
     private var lastFaceAttempt: Double?
+    private var faceTurned = false
 
     init() {}
 
@@ -102,7 +110,8 @@ final class Meter {
             }
             lastFaceAttempt = time
             let detected = detectFace(in: faceInput ?? pixel)
-            updateFace(detected, time: time)
+            updateFace(detected?.box, time: time)
+            if let detected { faceTurned = detected.turned }
         }
         if let seen = faceLastSeen, time - seen > faceGrace {
             faceRect = nil
@@ -137,8 +146,14 @@ final class Meter {
         // Upper quartile tracks walls and windows, not dark clothes or chairs.
         let sceneEV = log2(Meter.sceneLinear / max(Meter.srgbToLinear(scene.p75), Meter.minLinear))
         // Hold the face level while the face is lost, so looking away does not chase the shirt or the cap.
-        let faceEV = activeFace == nil && hasState ? faceLevel : exposureTarget(median: center, p97: stats.p97)
-        let targetBalance = activeFace == nil ? 0 : balanceTarget(left: leftLuma, right: rightLuma)
+        let unseen = faceLastSeen.map { time - $0 } ?? .infinity
+        let fresh = activeFace != nil && unseen <= faceFresh
+        let holding = hasState && !fresh && unseen <= faceHold
+        // Hold the face level while the face is lost, so looking away does not chase the shirt or the cap.
+        let faceEV = !fresh && hasState ? faceLevel : exposureTarget(median: center, p97: stats.p97)
+        let targetBalance =
+            fresh && !faceTurned
+            ? balanceTarget(left: leftLuma, right: rightLuma) : holding || fresh ? smoothedBalance : 0
         let dt = lastTime.map { max(0.0, time - $0) } ?? 0.0
 
         if !hasState {
@@ -151,8 +166,11 @@ final class Meter {
             smoothedLuma = center
             hasState = true
         } else if dt > 0 {
-            roomFast = follow(roomFast, sceneEV, dt: dt, tau: lightChangeTau)
-            roomSlow = follow(roomSlow, sceneEV, dt: dt, tau: roomTau)
+            // A hand over the lens is not the room. Freeze the room while the face is lost.
+            if !holding {
+                roomFast = follow(roomFast, sceneEV, dt: dt, tau: lightChangeTau)
+                roomSlow = follow(roomSlow, sceneEV, dt: dt, tau: roomTau)
+            }
             // A cloud or a lamp moves the whole room for a while. A hand or a turn of the head does not.
             if abs(roomFast - roomSlow) > lightChangeEV {
                 lightChangeSince = lightChangeSince ?? time
@@ -162,13 +180,15 @@ final class Meter {
             let lightChanged = lightChangeSince.map { time - $0 >= lightChangeHold } ?? false
             faceLevel = follow(faceLevel, faceEV, dt: dt, tau: lightChanged ? lightChangeTau : faceLevelTau)
             let targetEV = exposureMix(face: faceLevel, room: clamp(lightChanged ? roomFast : roomSlow, minEV, maxEV))
-            if lightChanged || abs(targetEV - smoothedEV) > evDeadband {
+            if !holding && (lightChanged || abs(targetEV - smoothedEV) > evDeadband) {
                 let step = follow(smoothedEV, targetEV, dt: dt, tau: lightChanged ? lightChangeTau : exposureTau) - smoothedEV
                 let limit = (lightChanged ? lightChangeSlew : exposureSlew) * dt
                 smoothedEV += clamp(step, -limit, limit)
             }
+            // The window stays on one side, so a reversal is a misreading until it lasts.
+            let reversing = targetBalance * smoothedBalance < 0
             smoothedBalance = follow(
-                smoothedBalance, targetBalance, dt: dt, tau: activeFace == nil ? balanceReleaseTau : balanceTau)
+                smoothedBalance, targetBalance, dt: dt, tau: fresh && !reversing ? balanceTau : balanceReleaseTau)
             smoothedClipping = follow(smoothedClipping, stats.clipping, dt: dt, tau: readingTau)
             smoothedLuma = follow(smoothedLuma, center, dt: dt, tau: readingTau)
         }
@@ -348,8 +368,10 @@ final class Meter {
         faceLastUpdate = time
     }
 
-    private func detectFace(in pixel: CVPixelBuffer) -> CGRect? {
+    private func detectFace(in pixel: CVPixelBuffer) -> (box: CGRect, turned: Bool)? {
         let request = VNDetectFaceRectanglesRequest()
+        // Revision 3 reports continuous yaw and pitch.
+        request.revision = VNDetectFaceRectanglesRequestRevision3
         let handler = VNImageRequestHandler(cvPixelBuffer: pixel, orientation: .up, options: [:])
         do {
             try handler.perform([request])
@@ -358,7 +380,7 @@ final class Meter {
         }
         guard let observations = request.results, !observations.isEmpty else { return nil }
         let bounds = CGRect(x: 0, y: 0, width: 1, height: 1)
-        var best: CGRect?
+        var best: (box: CGRect, turned: Bool)?
         var bestScore = 0.0
         for observation in observations {
             let box = observation.boundingBox.intersection(bounds)
@@ -369,7 +391,9 @@ final class Meter {
             let score = area * (1.0 - 0.35 * sqrt(dx * dx + dy * dy))
             if score > bestScore {
                 bestScore = score
-                best = box
+                let yaw = abs(observation.yaw?.doubleValue ?? 0)
+                let pitch = abs(observation.pitch?.doubleValue ?? 0)
+                best = (box, yaw > maxYaw || pitch > maxPitch)
             }
         }
         return best
