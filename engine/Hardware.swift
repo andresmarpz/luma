@@ -250,13 +250,14 @@ final class Hardware {
             try setCurrent(control, bytes: expected, runtime: runtime, device: device)
 
             var lastBytes: [UInt8] = []
-            for attempt in 0..<5 {
+            // ISO can take most of a second to read back on the Link.
+            for attempt in 0..<10 {
                 let bytes = try self.getCurrent(control, runtime: runtime, device: device)
                 if bytes == expected || (key == "shutter" && abs(control.decode(bytes)-value) <= 1) {
                     return
                 }
                 lastBytes = bytes
-                if attempt < 4 {
+                if attempt < 9 {
                     usleep(80_000)
                 }
             }

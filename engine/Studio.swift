@@ -390,9 +390,19 @@ final class Studio {
         }
     }
 
+    private var lastTrace = 0.0
+
     private func protectHighlights(_ reading: Reading) {
-        guard live, !adjusting else { return }
+        guard live else { return }
         let now = ProcessInfo.processInfo.systemUptime
+        if now - lastTrace >= 0.5 {
+            lastTrace = now
+            Diagnostics.trace(String(
+                format: "ev=%+.2f balance=%+.2f clipping=%.3f luma=%.2f face=%d iso=%d",
+                reading.ev, reading.balance, reading.clipping, reading.luma,
+                reading.face == nil ? 0 : 1, hardware["iso"] ?? 0))
+        }
+        guard !adjusting else { return }
         if needsProfile, settings != nil {
             needsProfile = false
             started = false
@@ -410,20 +420,21 @@ final class Studio {
             return
         }
         let direction =
-            (reading.clipping > 0.035 || reading.ev < -0.45)
-            ? -1 : (reading.clipping < 0.003 && reading.ev > 0.46 ? 1 : 0)
+            (reading.clipping > 0.05 || reading.ev < -0.55)
+            ? -1 : (reading.clipping < 0.003 && reading.ev > 0.55 ? 1 : 0)
         if pendingDirection != direction {
             pendingDirection = direction
             pendingSince = now
         }
         let severe = reading.clipping > 0.15
-        guard direction != 0, now - lastTrim > (severe ? 0.4 : 0.65),
-            now - pendingSince > (severe ? 0.1 : direction < 0 ? 0.16 : 0.45)
+        // Move the camera only for sustained offsets. The GPU absorbs head turns and hands.
+        guard direction != 0, now - lastTrim > (severe ? 1.0 : 3.0),
+            now - pendingSince > (severe ? 0.5 : 2.0)
         else { return }
         if mode == 1, let iso = hardware["iso"] {
             let stops = [100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600]
             let options = stops.filter { direction > 0 ? $0 > iso : $0 < iso }
-            let step = severe ? 3 : abs(reading.ev) > 0.85 ? 2 : 1
+            let step = severe ? 2 : 1
             guard !options.isEmpty else { return }
             let index = direction > 0 ? min(step, options.count) - 1 : max(0, options.count - step)
             lastTrim = now
@@ -459,7 +470,6 @@ final class Studio {
                 let data = key == nil ? nil : try? self.camera.read()
                 DispatchQueue.main.async {
                     if key != nil { self.writes -= 1 }
-                    if key == "ev" || key == "iso" { self.automatic = false }
                     Diagnostics.write("USB \(key ?? "refresh"): \(error.localizedDescription)")
                     self.hardwareError = error.localizedDescription
                     self.hardware = data ?? [:]

@@ -24,30 +24,41 @@ final class Meter {
     private let faceGrace = 1.0
     private let faceTau = 0.16
 
-    private let attackTau = 0.08
-    private let releaseTau = 0.20
-    private let fastTau = 0.04
-    private let evLargeStep = 0.16
-    private let balanceLargeStep = 0.25
-    private let lumaLargeStep = 0.12
-    private let clippingLargeStep = 0.08
+    // Exposure follows the face and the room slowly and evenly in both directions,
+    // so a turn of the head or a hand does not pump the picture.
+    private let faceLevelTau = 1.2
+    private let roomTau = 2.5
+    private let exposureTau = 0.6
+    private let exposureSlew = 0.6
+    private let evDeadband = 0.08
+    // Only a sustained change across the whole room, such as a cloud, moves faster.
+    private let lightChangeEV = 0.35
+    private let lightChangeHold = 0.4
+    private let lightChangeTau = 0.3
+    private let lightChangeSlew = 2.5
+    // Pull down at most this much for a hot cheek. The shader rolls off the rest locally.
+    private let highlightReach = 0.35
+    private let balanceTau = 0.6
+    private let balanceReleaseTau = 3.0
+    private let readingTau = 0.3
 
     private static let midtoneLinear = srgbToLinear(0.55)
     private static let sceneLinear = srgbToLinear(0.62)
     private static let highlightLinear = srgbToLinear(0.94)
     private static let minLinear = 1e-4
 
-    private let minEV = -1.35
-    private let maxEV = 1.15
-    private let maxBalance = 0.34
+    private let minEV = -1.0
+    private let maxEV = 0.9
+    private let maxBalance = 0.5
     private let clipLevel: UInt8 = 250
 
     private var lastTime: Double?
     private var hasState = false
     private var smoothedEV = 0.0
-    private var sceneSlow = 0.0
-    private var faceSlow = 0.0
-    private let evDeadband = 0.08
+    private var faceLevel = 0.0
+    private var roomFast = 0.0
+    private var roomSlow = 0.0
+    private var lightChangeSince: Double?
     private var smoothedBalance = 0.0
     private var smoothedClipping = 0.0
     private var smoothedLuma = 0.0
@@ -57,8 +68,6 @@ final class Meter {
     private var faceLastSeen: Double?
     private var faceLastUpdate: Double?
     private var lastFaceAttempt: Double?
-    private var previousActiveFace: CGRect?
-    private var balanceSettleUntil: Double = -.infinity
 
     init() {}
 
@@ -119,64 +128,49 @@ final class Meter {
         let leftLuma = robustLuma(in: cheeks.left, bytes: bytes, width: width, height: height, rowBytes: rowBytes)
         let rightLuma = robustLuma(
             in: cheeks.right, bytes: bytes, width: width, height: height, rowBytes: rowBytes)
+        let scene = sampleRegion(bytes, width: width, height: height, rowBytes: rowBytes,
+            region: CGRect(x: 0, y: 0, width: 1, height: 1))
         CVPixelBufferUnlockBaseAddress(pixel, .readOnly)
 
         let center =
             activeFace == nil ? stats.median : 0.65 * min(leftLuma, rightLuma) + 0.35 * max(leftLuma, rightLuma)
-        let scene = sampleRegion(bytes, width: width, height: height, rowBytes: rowBytes,
-            region: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let faceEV = exposureTarget(median: center, p97: stats.p97)
         // Upper quartile tracks walls and windows, not dark clothes or chairs.
-        let sceneEV = clamp(log2(Meter.sceneLinear / max(Meter.srgbToLinear(scene.p75), Meter.minLinear)), minEV, maxEV)
-        // Weight the room so the face does not look key-lit. Keep the face within 0.3 EV of its own target.
-        let dtFace = lastTime.map { max(0.0, time - $0) } ?? 0.0
-        // Brighten fast only for a scene-wide change, such as a cloud. Expressions move the face alone.
-        // Darken fast whenever the face gets much brighter, to protect highlights.
-        let sceneMoved = hasState && abs(sceneEV - sceneSlow) > 0.2
-        faceSlow = hasState ? faceSlow + (faceEV - faceSlow) * (1 - exp(-dtFace / (sceneMoved || faceEV < faceSlow - 0.12 ? 0.04 : 2.0))) : faceEV
-        let targetEV = clamp(0.5 * faceSlow + 0.5 * sceneEV, faceSlow - 0.3, min(faceSlow + 0.3, maxEV))
+        let sceneEV = log2(Meter.sceneLinear / max(Meter.srgbToLinear(scene.p75), Meter.minLinear))
+        // Hold the face level while the face is lost, so looking away does not chase the shirt or the cap.
+        let faceEV = activeFace == nil && hasState ? faceLevel : exposureTarget(median: center, p97: stats.p97)
         let targetBalance = activeFace == nil ? 0 : balanceTarget(left: leftLuma, right: rightLuma)
-        let targetClipping = stats.clipping
-        let targetLuma = center
-
-        let faceChanged = activeFaceChanged(activeFace)
-        if faceChanged {
-            balanceSettleUntil = time + 0.5
-        }
-        let settlingBalance = time < balanceSettleUntil
         let dt = lastTime.map { max(0.0, time - $0) } ?? 0.0
 
         if !hasState {
-            smoothedEV = targetEV
-            sceneSlow = sceneEV
+            faceLevel = faceEV
+            roomFast = sceneEV
+            roomSlow = sceneEV
+            smoothedEV = exposureMix(face: faceEV, room: clamp(sceneEV, minEV, maxEV))
             smoothedBalance = targetBalance
-            smoothedClipping = targetClipping
-            smoothedLuma = targetLuma
+            smoothedClipping = stats.clipping
+            smoothedLuma = center
             hasState = true
         } else if dt > 0 {
-            sceneSlow += (sceneEV - sceneSlow) * (1 - exp(-dt / 3.0))
-            let fast = sceneMoved || targetEV < smoothedEV - evLargeStep
-            if fast || abs(targetEV - smoothedEV) > evDeadband {
-                smoothedEV = smooth(
-                    smoothedEV, targetEV, dt: dt,
-                    attack: targetEV < smoothedEV, largeStep: evLargeStep, fastAllowed: fast,
-                    minimumTau: fast ? 0 : 0.45
-                )
+            roomFast = follow(roomFast, sceneEV, dt: dt, tau: lightChangeTau)
+            roomSlow = follow(roomSlow, sceneEV, dt: dt, tau: roomTau)
+            // A cloud or a lamp moves the whole room for a while. A hand or a turn of the head does not.
+            if abs(roomFast - roomSlow) > lightChangeEV {
+                lightChangeSince = lightChangeSince ?? time
+            } else {
+                lightChangeSince = nil
             }
-            smoothedBalance = smooth(
-                smoothedBalance, targetBalance, dt: dt,
-                attack: abs(targetBalance) > abs(smoothedBalance),
-                largeStep: balanceLargeStep, fastAllowed: !settlingBalance,
-                minimumTau: settlingBalance ? releaseTau : 0.0
-            )
-            smoothedLuma = smooth(
-                smoothedLuma, targetLuma, dt: dt,
-                attack: targetLuma < smoothedLuma, largeStep: lumaLargeStep
-            )
-            smoothedClipping = smooth(
-                smoothedClipping, targetClipping, dt: dt,
-                attack: targetClipping > smoothedClipping, largeStep: clippingLargeStep
-            )
+            let lightChanged = lightChangeSince.map { time - $0 >= lightChangeHold } ?? false
+            faceLevel = follow(faceLevel, faceEV, dt: dt, tau: lightChanged ? lightChangeTau : faceLevelTau)
+            let targetEV = exposureMix(face: faceLevel, room: clamp(lightChanged ? roomFast : roomSlow, minEV, maxEV))
+            if lightChanged || abs(targetEV - smoothedEV) > evDeadband {
+                let step = follow(smoothedEV, targetEV, dt: dt, tau: lightChanged ? lightChangeTau : exposureTau) - smoothedEV
+                let limit = (lightChanged ? lightChangeSlew : exposureSlew) * dt
+                smoothedEV += clamp(step, -limit, limit)
+            }
+            smoothedBalance = follow(
+                smoothedBalance, targetBalance, dt: dt, tau: activeFace == nil ? balanceReleaseTau : balanceTau)
+            smoothedClipping = follow(smoothedClipping, stats.clipping, dt: dt, tau: readingTau)
+            smoothedLuma = follow(smoothedLuma, center, dt: dt, tau: readingTau)
         }
         lastTime = time
 
@@ -205,32 +199,22 @@ final class Meter {
         let highLinear = max(Meter.srgbToLinear(p97), Meter.minLinear)
         let midEV = log2(Meter.midtoneLinear / midLinear)
         let highEV = log2(Meter.highlightLinear / highLinear)
-        return clamp(min(midEV, highEV), minEV, maxEV)
+        return clamp(min(midEV, max(highEV, midEV - highlightReach)), minEV, maxEV)
+    }
+
+    // Weight the room so the face does not look key-lit. Keep the face within 0.3 EV of its own target.
+    private func exposureMix(face: Double, room: Double) -> Double {
+        clamp(0.5 * face + 0.5 * room, face - 0.3, min(face + 0.3, maxEV))
+    }
+
+    private func follow(_ current: Double, _ target: Double, dt: Double, tau: Double) -> Double {
+        current + (target - current) * (1 - exp(-dt / tau))
     }
 
     private func balanceTarget(left: Double, right: Double) -> Double {
         let leftLinear = max(Meter.srgbToLinear(left), Meter.minLinear)
         let rightLinear = max(Meter.srgbToLinear(right), Meter.minLinear)
-        return clamp(0.38 * log2(rightLinear / leftLinear), -maxBalance, maxBalance)
-    }
-
-    private func smooth(
-        _ current: Double,
-        _ target: Double,
-        dt: Double,
-        attack: Bool,
-        largeStep: Double,
-        fastAllowed: Bool = true,
-        minimumTau: Double = 0.0
-    ) -> Double {
-        let delta = target - current
-        guard dt > 0, abs(delta) > 1e-12 else { return current }
-        var tau = fastAllowed && abs(delta) > largeStep ? fastTau : (attack ? attackTau : releaseTau)
-        if minimumTau > 0 {
-            tau = max(tau, minimumTau)
-        }
-        let alpha = 1.0 - exp(-dt / tau)
-        return current + delta * alpha
+        return clamp(0.45 * log2(rightLinear / leftLinear), -maxBalance, maxBalance)
     }
 
     private func sampleRegion(
@@ -343,20 +327,6 @@ final class Meter {
             sum += samples[index]
         }
         return sum / Double(high - low)
-    }
-
-    private func activeFaceChanged(_ activeFace: CGRect?) -> Bool {
-        defer { previousActiveFace = activeFace }
-        guard let previous = previousActiveFace, let current = activeFace else {
-            return (previousActiveFace != nil) != (activeFace != nil)
-        }
-        let dx = Double(current.midX - previous.midX)
-        let dy = Double(current.midY - previous.midY)
-        let shift = sqrt(dx * dx + dy * dy)
-        let previousArea = max(Double(previous.width * previous.height), 1e-6)
-        let currentArea = max(Double(current.width * current.height), 1e-6)
-        let ratio = max(previousArea / currentArea, currentArea / previousArea)
-        return shift > 0.08 || ratio > 1.35
     }
 
     private func updateFace(_ detected: CGRect?, time: Double) {

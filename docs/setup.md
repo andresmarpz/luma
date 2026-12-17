@@ -22,4 +22,4 @@ touch "$HOME/Library/Application Support/Luma/capture"
 
 Luma writes `source.png` and `output.png` in the same folder, replacing any previous pair. Check both images for private details before sharing them.
 
-For camera, USB, rendering or output errors, see `~/Library/Logs/Luma/Luma.log`.
+For camera, USB, rendering or output errors, see `~/Library/Logs/Luma/Luma.log`. Luma logs exposure, light balance, face clipping and camera ISO twice a second in `~/Library/Logs/Luma/Meter.log`. Compare it with a screen recording to see what the automatic adjustments did.
