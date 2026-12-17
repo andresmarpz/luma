@@ -10,6 +10,7 @@ final class Engine {
     private var renderer: Renderer?
     private var meter = Meter()
     private let publisher = Publisher()
+    private let recorder = Recorder()
     private var grade = Grade()
     private var broadcast = false
     private var active = false
@@ -151,6 +152,7 @@ final class Engine {
                     lastCaptureCheck = time
                     saveRequestedFrames(src, dst)
                 }
+                if active { recorder.record(src, time: time) }
                 output?(generation, src, dst, reading, fps)
             } catch {
                 failedFrames += 1

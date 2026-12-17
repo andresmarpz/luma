@@ -97,9 +97,15 @@ final class Renderer {
     private let pool: CVPixelBufferPool
     private let cache: CVMetalTextureCache
 
+    static func resource(_ name: String, _ ext: String) -> URL? {
+        if let url = Bundle.main.url(forResource: name, withExtension: ext) { return url }
+        guard let folder = ProcessInfo.processInfo.environment["LUMA_RESOURCES"] else { return nil }
+        return URL(fileURLWithPath: folder).appendingPathComponent("\(name).\(ext)")
+    }
+
     init() throws {
         guard let gpu = MTLCreateSystemDefaultDevice(), let queue = gpu.makeCommandQueue(),
-              let url = Bundle.main.url(forResource: "Grade", withExtension: "metal") else { throw PipelineError.metal }
+              let url = Self.resource("Grade", "metal") else { throw PipelineError.metal }
         let library = try gpu.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: nil)
         guard let function = library.makeFunction(name: "grade") else { throw PipelineError.metal }
         pipeline = try gpu.makeComputePipelineState(function: function)

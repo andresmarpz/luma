@@ -23,3 +23,19 @@ touch "$HOME/Library/Application Support/Luma/capture"
 Luma writes `source.png` and `output.png` in the same folder, replacing any previous pair. Check both images for private details before sharing them.
 
 For camera, USB, rendering or output errors, see `~/Library/Logs/Luma/Luma.log`. Luma logs exposure, light balance, face clipping and camera ISO twice a second in `~/Library/Logs/Luma/Meter.log`. Compare it with a screen recording to see what the automatic adjustments did.
+
+## Test lighting offline
+
+Record 30 seconds of the camera's source frames while Luma is running:
+
+```sh
+touch "$HOME/Library/Application Support/Luma/record"
+```
+
+Luma writes `source.mov` in the same folder, replacing any previous recording. Replay it through the real meter and renderer offline:
+
+```sh
+./scripts/replay.sh "$HOME/Library/Application Support/Luma/source.mov"
+```
+
+The replay writes `output.mp4` and `meter.csv` to `source-replay` next to the recording. `source.mov` contains your camera image; delete it when you are done.
