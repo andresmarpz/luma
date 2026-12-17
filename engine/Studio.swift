@@ -95,6 +95,7 @@ final class Engine {
             self.meter = Meter()
             self.cameraTags = nil
             self.renderer?.portrait = Portrait()
+            self.renderer?.resetHistory()
             self.count = 0
             self.fps = 0
             self.start = 0
