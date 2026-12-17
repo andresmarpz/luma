@@ -19,6 +19,8 @@ struct Grade: Codable, Equatable {
     var blurAmount: Double { portrait ?? 18.0 }
     var skin: Double? = 12.0
     var skinAmount: Double { skin ?? 12.0 }
+    var steadyColor: Bool? = true
+    var steadyColorOn: Bool { steadyColor ?? true }
 
     static let daylight = Grade()
     static let overcast = Grade(exposure: 0.2, shadows: 14)
@@ -169,7 +171,9 @@ final class Renderer {
             g.exposure + (g.adaptive ? r.ev : 0), g.evenLight ? r.balance : 0,
             face.midX, 1 - face.midY, face.width, face.height,
             g.warmth/100, g.tint/100, g.contrast/100, g.highlights/100,
-            g.shadows/100, g.blacks/100, g.vibrance/100, g.saturation/100, g.detail/100, g.skinAmount/100
+            g.shadows/100, g.blacks/100, g.vibrance/100, g.saturation/100, g.detail/100, g.skinAmount/100,
+            // Keep p[16] unused so the color shift stays at 17 and 18.
+            0, g.steadyColorOn ? r.colorShift.x : 0, g.steadyColorOn ? r.colorShift.y : 0
         ]
         pass.setComputePipelineState(pipeline)
         pass.setTexture(CVMetalTextureGetTexture(source), index: 0)
