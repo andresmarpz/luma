@@ -51,6 +51,7 @@ struct Tuning: Codable, Equatable {
             && (-50...100).contains(grade.vibrance) && (-100...60).contains(grade.saturation)
             && (0...50).contains(grade.detail) && (0...100).contains(grade.blurAmount)
             && (0...100).contains(grade.skinAmount) && (0...100).contains(grade.denoiseAmount)
+            && (0...100).contains(grade.fillAmount)
     }
 
     func apply(to camera: Hardware) throws {
