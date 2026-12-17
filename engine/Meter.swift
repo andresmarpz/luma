@@ -10,6 +10,7 @@ struct Reading {
     var clipping: Double = 0
     var luma: Double = 0
     var face: CGRect? = nil
+    var colorShift = SIMD2<Double>(0, 0)
 }
 
 final class Meter {
@@ -48,6 +49,12 @@ final class Meter {
     private let balanceTau = 0.6
     private let balanceReleaseTau = 3.0
     private let readingTau = 0.3
+    // Follow slow light changes, not a passing hand or object that shifts the camera's white balance.
+    private let colorFastTau = 0.6
+    private let colorSlowTau = 20.0
+    private let colorLightTau = 3.0
+    private let colorReleaseTau = 3.0
+    private let maxColorShift = 0.12
 
     private static let midtoneLinear = srgbToLinear(0.55)
     private static let sceneLinear = srgbToLinear(0.62)
@@ -69,6 +76,9 @@ final class Meter {
     private var smoothedBalance = 0.0
     private var smoothedClipping = 0.0
     private var smoothedLuma = 0.0
+    private var colorFast: SIMD2<Double>?
+    private var colorSlow: SIMD2<Double>?
+    private var smoothedColorShift = SIMD2<Double>(0, 0)
     private var lastReading = Reading()
 
     private var faceRect: CGRect?
@@ -137,6 +147,8 @@ final class Meter {
         let leftLuma = robustLuma(in: cheeks.left, bytes: bytes, width: width, height: height, rowBytes: rowBytes)
         let rightLuma = robustLuma(
             in: cheeks.right, bytes: bytes, width: width, height: height, rowBytes: rowBytes)
+        let leftColor = skinColor(in: cheeks.left, bytes: bytes, width: width, height: height, rowBytes: rowBytes)
+        let rightColor = skinColor(in: cheeks.right, bytes: bytes, width: width, height: height, rowBytes: rowBytes)
         let scene = sampleRegion(bytes, width: width, height: height, rowBytes: rowBytes,
             region: CGRect(x: 0, y: 0, width: 1, height: 1))
         CVPixelBufferUnlockBaseAddress(pixel, .readOnly)
@@ -155,6 +167,11 @@ final class Meter {
             fresh && !faceTurned
             ? balanceTarget(left: leftLuma, right: rightLuma) : holding || fresh ? smoothedBalance : 0
         let dt = lastTime.map { max(0.0, time - $0) } ?? 0.0
+        let cheekColors = [leftColor, rightColor].compactMap { $0 }
+        let skin = cheekColors.reduce(SIMD3<Double>(0, 0, 0), +) / Double(max(cheekColors.count, 1))
+        let chroma: SIMD2<Double>? =
+            skin.x > 0 && skin.y > 0 && skin.z > 0
+            ? SIMD2<Double>(log2(skin.x / skin.y), log2(skin.z / skin.y)) : nil
 
         if !hasState {
             faceLevel = faceEV
@@ -164,6 +181,11 @@ final class Meter {
             smoothedBalance = targetBalance
             smoothedClipping = stats.clipping
             smoothedLuma = center
+            smoothedColorShift = SIMD2<Double>(0, 0)
+            if fresh && !faceTurned {
+                colorFast = chroma
+                colorSlow = chroma
+            }
             hasState = true
         } else if dt > 0 {
             // A hand over the lens is not the room. Freeze the room while the face is lost.
@@ -178,6 +200,24 @@ final class Meter {
                 lightChangeSince = nil
             }
             let lightChanged = lightChangeSince.map { time - $0 >= lightChangeHold } ?? false
+            if fresh && !faceTurned {
+                if let chroma {
+                    let fast = colorFast.map { follow($0, chroma, dt: dt, tau: colorFastTau) } ?? chroma
+                    let slow =
+                        colorSlow.map {
+                            follow($0, chroma, dt: dt, tau: lightChanged ? colorLightTau : colorSlowTau)
+                        } ?? chroma
+                    colorFast = fast
+                    colorSlow = slow
+                    smoothedColorShift = SIMD2(
+                        clamp(slow.x - fast.x, -maxColorShift, maxColorShift),
+                        clamp(slow.y - fast.y, -maxColorShift, maxColorShift))
+                }
+            } else if !holding && !fresh {
+                smoothedColorShift = SIMD2(
+                    follow(smoothedColorShift.x, 0, dt: dt, tau: colorReleaseTau),
+                    follow(smoothedColorShift.y, 0, dt: dt, tau: colorReleaseTau))
+            }
             faceLevel = follow(faceLevel, faceEV, dt: dt, tau: lightChanged ? lightChangeTau : faceLevelTau)
             let targetEV = exposureMix(face: faceLevel, room: clamp(lightChanged ? roomFast : roomSlow, minEV, maxEV))
             if !holding && (lightChanged || abs(targetEV - smoothedEV) > evDeadband) {
@@ -199,7 +239,8 @@ final class Meter {
             balance: smoothedBalance,
             clipping: min(max(smoothedClipping, 0.0), 1.0),
             luma: min(max(smoothedLuma, 0.0), 1.0),
-            face: faceRect
+            face: faceRect,
+            colorShift: smoothedColorShift
         )
         lastReading = reading
         return reading
@@ -228,6 +269,10 @@ final class Meter {
     }
 
     private func follow(_ current: Double, _ target: Double, dt: Double, tau: Double) -> Double {
+        current + (target - current) * (1 - exp(-dt / tau))
+    }
+
+    private func follow(_ current: SIMD2<Double>, _ target: SIMD2<Double>, dt: Double, tau: Double) -> SIMD2<Double> {
         current + (target - current) * (1 - exp(-dt / tau))
     }
 
@@ -345,6 +390,56 @@ final class Meter {
         var sum = 0.0
         for index in low..<high {
             sum += samples[index]
+        }
+        return sum / Double(high - low)
+    }
+
+    private func skinColor(
+        in rect: CGRect,
+        bytes: UnsafePointer<UInt8>,
+        width: Int,
+        height: Int,
+        rowBytes: Int
+    ) -> SIMD3<Double>? {
+        let minX = clamp(Double(rect.minX), 0.0, 1.0)
+        let maxX = clamp(Double(rect.maxX), 0.0, 1.0)
+        let minY = clamp(Double(rect.minY), 0.0, 1.0)
+        let maxY = clamp(Double(rect.maxY), 0.0, 1.0)
+        guard maxX > minX, maxY > minY else { return nil }
+
+        let nx = cheekColumns
+        let ny = cheekRows
+        var samples = [(luma: Double, red: Double, green: Double, blue: Double)]()
+        samples.reserveCapacity(nx * ny)
+        let inverse = 1.0 / 255.0
+
+        for row in 0..<ny {
+            let ciY = minY + (Double(row) + 0.5) / Double(ny) * (maxY - minY)
+            let py = min(height - 1, max(0, Int((1.0 - ciY) * Double(height))))
+            let rowOffset = py * rowBytes
+            for col in 0..<nx {
+                let ciX = minX + (Double(col) + 0.5) / Double(nx) * (maxX - minX)
+                let px = min(width - 1, max(0, Int(ciX * Double(width))))
+                let offset = rowOffset + px * 4
+                let b = bytes[offset]
+                let g = bytes[offset + 1]
+                let r = bytes[offset + 2]
+                samples.append((
+                    luma: (0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)) * inverse,
+                    red: Meter.srgbToLinear(Double(r) * inverse),
+                    green: Meter.srgbToLinear(Double(g) * inverse),
+                    blue: Meter.srgbToLinear(Double(b) * inverse)
+                ))
+            }
+        }
+
+        // Match robustLuma's band so beard, shadow and highlight pixels do not tint the skin average.
+        samples.sort { $0.luma < $1.luma }
+        let low = samples.count * 45 / 100
+        let high = max(low + 1, samples.count * 90 / 100)
+        var sum = SIMD3<Double>(0, 0, 0)
+        for index in low..<high {
+            sum += SIMD3(samples[index].red, samples[index].green, samples[index].blue)
         }
         return sum / Double(high - low)
     }

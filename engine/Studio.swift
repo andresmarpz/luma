@@ -400,9 +400,10 @@ final class Studio {
         if now - lastTrace >= 0.5 {
             lastTrace = now
             Diagnostics.trace(String(
-                format: "ev=%+.2f balance=%+.2f clipping=%.3f luma=%.2f face=%d iso=%d",
+                format: "ev=%+.2f balance=%+.2f clipping=%.3f luma=%.2f face=%d iso=%d shift=%+.3f,%+.3f",
                 reading.ev, reading.balance, reading.clipping, reading.luma,
-                reading.face == nil ? 0 : 1, hardware["iso"] ?? 0))
+                reading.face == nil ? 0 : 1, hardware["iso"] ?? 0,
+                reading.colorShift.x, reading.colorShift.y))
         }
         guard !adjusting else { return }
         if needsProfile, settings != nil {

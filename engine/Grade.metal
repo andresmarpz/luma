@@ -21,7 +21,7 @@ kernel void grade(texture2d<float, access::sample> src [[texture(0)]],
     float local = -p[1]*tanh(pos.x*5.)*faceWeight;
     // Avoid turning already clipped highlights gray when the window is very bright.
     local *= 1.-.72*smoothstep(.85,1.,luma(rgb));
-    float3 gains = exp2(float3(p[6]+p[7]*.4, -p[7]*.6, -p[6]+p[7]*.4));
+    float3 gains = exp2(float3(p[6]+p[7]*.4 + p[17], -p[7]*.6, -p[6]+p[7]*.4 + p[18]));
     float3 c = decode(rgb)*gains*exp2(p[0]+local);
     // Roll the brightest channel off together with its neighbors to preserve hue.
     // Always do it on the face, so a window-lit cheek does not burn while exposure holds steady.
