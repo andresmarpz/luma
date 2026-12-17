@@ -21,6 +21,8 @@ struct Grade: Codable, Equatable {
     var skinAmount: Double { skin ?? 12.0 }
     var steadyColor: Bool? = true
     var steadyColorOn: Bool { steadyColor ?? true }
+    var denoise: Double? = 40
+    var denoiseAmount: Double { denoise ?? 40 }
 
     static let daylight = Grade()
     static let overcast = Grade(exposure: 0.2, shadows: 14)
@@ -94,10 +96,12 @@ final class Renderer {
     var portrait = Portrait()
     private let queue: MTLCommandQueue
     private let pipeline: MTLComputePipelineState
+    private let denoisePipeline: MTLComputePipelineState
     private let context: CIContext
     private let space = CGColorSpace(name: CGColorSpace.sRGB)!
     private let pool: CVPixelBufferPool
     private let cache: CVMetalTextureCache
+    private var history: CVPixelBuffer?
 
     static func resource(_ name: String, _ ext: String) -> URL? {
         if let url = Bundle.main.url(forResource: name, withExtension: ext) { return url }
@@ -107,10 +111,14 @@ final class Renderer {
 
     init() throws {
         guard let gpu = MTLCreateSystemDefaultDevice(), let queue = gpu.makeCommandQueue(),
-              let url = Self.resource("Grade", "metal") else { throw PipelineError.metal }
+              let url = Self.resource("Grade", "metal"),
+              let denoiseURL = Self.resource("Denoise", "metal") else { throw PipelineError.metal }
         let library = try gpu.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: nil)
         guard let function = library.makeFunction(name: "grade") else { throw PipelineError.metal }
         pipeline = try gpu.makeComputePipelineState(function: function)
+        let temporal = try gpu.makeLibrary(source: String(contentsOf: denoiseURL, encoding: .utf8), options: nil)
+        guard let denoiseFunction = temporal.makeFunction(name: "denoise") else { throw PipelineError.metal }
+        denoisePipeline = try gpu.makeComputePipelineState(function: denoiseFunction)
         self.queue = queue
         context = CIContext(mtlDevice: gpu, options: [.cacheIntermediates: false])
         var pool: CVPixelBufferPool?
@@ -128,6 +136,8 @@ final class Renderer {
         self.pool = pool
         self.cache = cache
     }
+
+    func resetHistory() { history = nil }
 
     private func allocate(_ role: String) throws -> CVPixelBuffer {
         var pixel: CVPixelBuffer?
@@ -167,11 +177,32 @@ final class Renderer {
 
     func render(_ src: CVPixelBuffer, _ g: Grade, _ r: Reading, live: Bool = false) throws -> CVPixelBuffer {
         let mask = g.blurAmount > 0 ? portrait.mask(for: src, live: live) : nil
-        let dst = try allocate("grade")
-        let source = try texture(src, "source"), target = try texture(dst, "grade")
-        guard let cmd = queue.makeCommandBuffer(), let pass = cmd.makeComputeCommandEncoder() else {
-            throw PipelineError.command
+        guard let cmd = queue.makeCommandBuffer() else { throw PipelineError.command }
+        var graded = src
+        var denoised: CVPixelBuffer?
+        var kept = [CVMetalTexture]()
+        if live && g.denoiseAmount > 0 {
+            let next = try allocate("denoise")
+            let current = try texture(src, "source")
+            let previous = try texture(history ?? src, "history")
+            let output = try texture(next, "denoise")
+            guard let pass = cmd.makeComputeCommandEncoder() else { throw PipelineError.command }
+            let strength = [Float(0.7 * g.denoiseAmount / 100), 0.012, 0.05]
+            pass.setComputePipelineState(denoisePipeline)
+            pass.setTexture(CVMetalTextureGetTexture(current), index: 0)
+            pass.setTexture(CVMetalTextureGetTexture(previous), index: 1)
+            pass.setTexture(CVMetalTextureGetTexture(output), index: 2)
+            strength.withUnsafeBytes { pass.setBytes($0.baseAddress!, length: $0.count, index: 0) }
+            pass.dispatchThreads(.init(width: 1920, height: 1080, depth: 1),
+                                 threadsPerThreadgroup: .init(width: 16, height: 16, depth: 1))
+            pass.endEncoding()
+            graded = next
+            denoised = next
+            kept = [current, previous, output]
         }
+        let dst = try allocate("grade")
+        let source = try texture(graded, "source"), target = try texture(dst, "grade")
+        guard let pass = cmd.makeComputeCommandEncoder() else { throw PipelineError.command }
         let face = r.face ?? CGRect(x: 0.35, y: 0.26, width: 0.3, height: 0.48)
         let params: [Double] = [
             g.exposure + (g.adaptive ? r.ev : 0), g.evenLight ? r.balance : 0,
@@ -189,8 +220,9 @@ final class Renderer {
         pass.dispatchThreads(.init(width: 1920, height: 1080, depth: 1),
                              threadsPerThreadgroup: .init(width: 16, height: 16, depth: 1))
         pass.endEncoding()
-        withExtendedLifetime((source, target)) { cmd.commit(); cmd.waitUntilCompleted() }
+        withExtendedLifetime((kept, source, target)) { cmd.commit(); cmd.waitUntilCompleted() }
         if let error = cmd.error { throw error }
+        history = denoised
         guard let mask else { return dst }
         let output = try allocate("portrait")
         let composed = portrait.composite(dst, mask: mask, amount: g.blurAmount)
